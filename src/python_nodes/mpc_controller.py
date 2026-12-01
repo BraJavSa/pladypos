@@ -42,15 +42,15 @@ from visualization_msgs.msg import Marker
 # 1. IDENTIFIED 3-DOF FOSSEN PARAMETERS & THRUSTER ALLOCATION
 # ==============================================================================
 DEFAULT_FOSSEN_MODEL = {
-    "m11": 219.872606,
-    "m22": 230.539377,
-    "m33": 9.584423,
-    "Xu": 136.221265,
-    "Xuu": 77.904259,
-    "Yv": 109.897561,
-    "Yvv": 52.401440,
-    "Nr": 14.456386,
-    "Nrr": 2.194899,
+    "m11": 28.944808,
+    "m22": 38.524132,
+    "m33": 1.759612,
+    "Xu": 33.579519,
+    "Xuu": 0.855104,
+    "Yv": 20.406021,
+    "Yvv": 15.347214,
+    "Nr": 2.930326,
+    "Nrr": 0.348654,
 }
 
 # Geometric X-allocation matrix for PlaDyPos (L = 0.65 m, 45 deg azimuths)
@@ -68,15 +68,15 @@ PHI_PINV = np.linalg.pinv(PHI_ALLOC)
 
 # Identified Asymmetric Richards Thruster Curve Parameters
 RICHARDS_PARAMS = {
-    'A_pos': 0.000001, 'K_pos': 40.0209,
-    'B_pos': 2.6249,   'v_pos': 0.1615,
-    'C_pos': 0.9432,   'M_pos': 0.00001,
-    'maxForceFwd': 36.3827,
-    'A_neg': -31.4990, 'K_neg': -0.00001,
-    'B_neg': 3.6986,   'v_neg': 0.3264,
-    'C_neg': 0.9713,   'M_neg': -1.0000,
-    'maxForceRev': -28.4393,
-    'deadzone': 0.01
+    'A_pos': 1e-06, 'K_pos': 500.000000,
+    'B_pos': 2.069822,   'v_pos': 0.100673,
+    'C_pos': 1.383623,   'M_pos': 1e-05,
+    'maxForceFwd': 8.349216,
+    'A_neg': -8.000065, 'K_neg': -1e-05,
+    'B_neg': 3.501379,   'v_neg': 0.911514,
+    'C_neg': 0.961836,   'M_neg': -1.000000,
+    'maxForceRev': -4.180447,
+    'deadzone': 0.010000
 }
 
 
@@ -135,7 +135,7 @@ class SmoothFossenMPC:
         self.m = (model or DEFAULT_FOSSEN_MODEL).copy()
 
         # Stage state weights: [e_x_body (m), e_y_body (m), e_psi (rad), e_u (m/s), e_v (m/s), e_r (rad/s)]
-        # Tuned for gentle, ripple-free tracking on PlaDyPos (m11~220 kg, m22~230 kg, m33~9.6 kg*m^2)
+        # Tuned for gentle, ripple-free tracking on PlaDyPos (m11~29 kg, m22~39 kg, m33~1.8 kg*m^2)
         self.q_diag = np.array([95000.0, 115000.0, 1800.0, 48000.0, 55000.0, 750.0], dtype=float)
         # Terminal weight (3.0x stage weight for guaranteed asymptotic stability)
         self.q_term = 3.0 * self.q_diag

@@ -43,15 +43,15 @@ from visualization_msgs.msg import Marker
 #    (Loaded dynamically from model_params.json and thrusters_config.json)
 # ==============================================================================
 DEFAULT_FOSSEN_MODEL = {
-    "m11": 219.872606,
-    "m22": 230.539377,
-    "m33": 9.584423,
-    "Xu": 136.221265,
-    "Xuu": 77.904259,
-    "Yv": 109.897561,
-    "Yvv": 52.401440,
-    "Nr": 14.456386,
-    "Nrr": 2.194899,
+    "m11": 28.944808,
+    "m22": 38.524132,
+    "m33": 1.759612,
+    "Xu": 33.579519,
+    "Xuu": 0.855104,
+    "Yv": 20.406021,
+    "Yvv": 15.347214,
+    "Nr": 2.930326,
+    "Nrr": 0.348654,
 }
 
 D_ARM = 0.65 / math.sqrt(2.0)  # 0.459619 m
@@ -65,19 +65,19 @@ DEFAULT_PHI_ALLOC = np.array([
 ], dtype=float)
 
 DEFAULT_RICHARDS_PARAMS = {
-    'A_pos': 0.000001, 'K_pos': 40.0209,
-    'B_pos': 2.6249,   'v_pos': 0.1615,
-    'C_pos': 0.9432,   'M_pos': 0.00001,
-    'maxForceFwd': 36.3827,
-    'A_neg': -31.4990, 'K_neg': -0.00001,
-    'B_neg': 3.6986,   'v_neg': 0.3264,
-    'C_neg': 0.9713,   'M_neg': -1.0000,
-    'maxForceRev': -28.4393,
-    'deadzone': 0.01
+    'A_pos': 1e-06, 'K_pos': 500.000000,
+    'B_pos': 2.069822,   'v_pos': 0.100673,
+    'C_pos': 1.383623,   'M_pos': 1e-05,
+    'maxForceFwd': 8.349216,
+    'A_neg': -8.000065, 'K_neg': -1e-05,
+    'B_neg': 3.501379,   'v_neg': 0.911514,
+    'C_neg': 0.961836,   'M_neg': -1.000000,
+    'maxForceRev': -4.180447,
+    'deadzone': 0.010000
 }
 
-# Symmetric per-thruster limit [N] so reverse saturation (-28.44 N) never causes parasitic XY drift
-F_SYM_MAX = 28.0
+# Symmetric per-thruster limit [N] so reverse saturation (-4.18 N, thruster gains of Table I) never causes parasitic XY drift
+F_SYM_MAX = 4.0
 
 # Default obstacle configurations inside the 70% pool workspace for each trajectory
 OBSTACLES_BY_TRAJECTORY = {
@@ -185,7 +185,7 @@ def allocate_priority_xy(tau_u: float, tau_v: float, tau_r: float, phi_pinv: np.
     """
     Allocates generalized forces [tau_u, tau_v, tau_r] across the 4 X-thrusters
     with strict priority for (x, y) translation over yaw rotation, bounded symmetrically
-    by F_SYM_MAX = 28.0 N so yaw rotation NEVER induces parasitic (x, y) drift.
+    by F_SYM_MAX = 4.0 N so yaw rotation NEVER induces parasitic (x, y) drift.
     """
     f_xy = phi_pinv @ np.array([tau_u, tau_v, 0.0], dtype=float)
     max_xy = float(np.max(np.abs(f_xy)))

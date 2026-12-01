@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-3-DOF Fossen Dynamic Model Identification and Open-Loop Validation for PlaDyPos USV
-====================================================================================
-Two-stage white-box identification:
-  - Stage 1: Constrained Linear Least Squares (lsq_linear) on the Fossen equation of motion.
-  - Stage 2: White-box nonlinear simulation refinement (least_squares) of the 9 physical
-    Fossen parameters [m11, m22, m33, Xu, Xuu, Yv, Yvv, Nr, Nrr].
-Generates an IEEE/academic-styled multi-page PDF report matching min-jerk-flatness-planning.
+Step 2. Two-stage white-box identification of the 3-DOF Fossen model of PlaDyPos (9 parameters
+[m11, m22, m33, Xu, Xuu, Yv, Yvv, Nr, Nrr]) from the experiments in ../processed_data/exp_*.csv.
+  - Stage 1: constrained linear least squares on the equation of motion.
+  - Stage 2: refinement of the same 9 parameters by nonlinear least squares on the open-loop simulation.
+Thrust: thrust_curve.json (step 1). The surge and sway velocities of these experiments lag the thrust by ~300 ms
+(camera-based estimate); both stages account for it (UV_LAG).
+Output (next to this script): model.json (stage 1, stage 2, RMSE per experiment) and report.pdf.
+Usage:  python3 experiments/identification/identify.py          (from the pladypos package root)
+Then copy the stage 2 parameters to config/model_params.json and the curve to config/thrusters_config.json.
 """
 
 import json
@@ -44,7 +46,7 @@ COLOR_AMBER = '#D97706'
 COLOR_GRAY = '#6B7280'
 
 # ==============================================================================
-# 1. PHYSICAL PARAMETERS & RICHARDS THRUSTER MODEL (T200)
+# 1. PHYSICAL PARAMETERS & RICHARDS THRUSTER MODEL (T100, 12 V)
 # ==============================================================================
 MASS_NOMINAL = 25.0                     # m [kg]
 D_ARM = 0.65 / np.sqrt(2.0)             # D = 0.65 / sqrt(2) ~= 0.459619 m
@@ -59,17 +61,9 @@ PHI_ALLOC = np.array([
     [ D_ARM, -D_ARM, -D_ARM,  D_ARM]
 ], dtype=float)
 
-RICHARDS_PARAMS = {
-    'A_pos': 0.000001, 'K_pos': 40.0209,
-    'B_pos': 2.6249,   'v_pos': 0.1615,
-    'C_pos': 0.9432,   'M_pos': 0.00001,
-    'maxForceFwd': 36.3827,
-    'A_neg': -31.4990, 'K_neg': -0.00001,
-    'B_neg': 3.6986,   'v_neg': 0.3264,
-    'C_neg': 0.9713,   'M_neg': -1.0000,
-    'maxForceRev': -28.4393,
-    'deadzone': 0.01
-}
+HERE = Path(__file__).resolve().parent
+DATA_DIR = HERE.parent / 'processed_data'
+RICHARDS_PARAMS = json.loads((HERE / 'thrust_curve.json').read_text())['richards']
 
 
 def pwm_to_cmd(pwm_us: np.ndarray, pwm_neutral: float = 1500.0, pwm_scale: float = 400.0) -> np.ndarray:
@@ -275,59 +269,48 @@ def load_experiments(data_dir: Path):
     return datasets
 
 
-def identify_stage1_linear_ls(datasets):
-    """Stage 1: Direct Constrained Linear Least Squares (lsq_linear)."""
-    Phi9_list, Tau_list = [], []
-    Phi6_list = []
-    Phi5_list = []
+# Stage 1 settings. The surge and sway velocities come from the camera (position, differentiated and fused) and lag the
+# applied thrust by ~300 ms, while r comes from the gyro without lag; numerical differentiation also amplifies the noise,
+# and noise in the acceleration regressor biases the masses towards zero (errors-in-variables). Hence: a 2 s Savitzky-Golay
+# window for the velocities and their derivatives, and tau_u, tau_v taken UV_LAG samples earlier than the measurement.
+SG_WIN = 61          # samples (2 s at 30 Hz)
+UV_LAG = 9           # samples (~300 ms at 30 Hz), surge and sway only
 
+
+def identify_stage1_linear_ls(datasets):
+    """Stage 1: Constrained Linear Least Squares (lsq_linear) of the 9 Fossen parameters."""
+    Phi9_list, Tau_list = [], []
     for d in datasets:
         t = d['t']
         dt_med = float(np.median(np.diff(t)))
-        u_s = savgol_filter(d['u'], 15, 3)
-        v_s = savgol_filter(d['v'], 15, 3)
-        r_s = savgol_filter(d['r'], 15, 3)
-        du = savgol_filter(d['u'], 15, 3, deriv=1, delta=dt_med)
-        dv = savgol_filter(d['v'], 15, 3, deriv=1, delta=dt_med)
-        dr = savgol_filter(d['r'], 15, 3, deriv=1, delta=dt_med)
+        f = lambda x, der=0: savgol_filter(x, SG_WIN, 3, deriv=der, delta=dt_med)
+        u_s, v_s, r_s = f(d['u']), f(d['v']), f(d['r'])
+        du, dv, dr = f(d['u'], 1), f(d['v'], 1), f(d['r'], 1)
         Tu, Tv, Tr = d['tau'][0], d['tau'][1], d['tau'][2]
-
-        for k in range(len(t)):
+        for k in range(UV_LAG, len(t)):
+            j = k - UV_LAG
             Phi9_list.append([du[k], -v_s[k]*r_s[k], 0.0, u_s[k], abs(u_s[k])*u_s[k], 0.0, 0.0, 0.0, 0.0])
-            Tau_list.append(Tu[k])
+            Tau_list.append(Tu[j])
             Phi9_list.append([u_s[k]*r_s[k], dv[k], 0.0, 0.0, 0.0, v_s[k], abs(v_s[k])*v_s[k], 0.0, 0.0])
-            Tau_list.append(Tv[k])
+            Tau_list.append(Tv[j])
             Phi9_list.append([-u_s[k]*v_s[k], u_s[k]*v_s[k], dr[k], 0.0, 0.0, 0.0, 0.0, r_s[k], abs(r_s[k])*r_s[k]])
             Tau_list.append(Tr[k])
-
-            Phi6_list.append([du[k], -v_s[k]*r_s[k], 0.0, u_s[k], 0.0, 0.0])
-            Phi6_list.append([u_s[k]*r_s[k], dv[k], 0.0, 0.0, v_s[k], 0.0])
-            Phi6_list.append([-u_s[k]*v_s[k], u_s[k]*v_s[k], dr[k], 0.0, 0.0, r_s[k]])
-
-            Phi5_list.append([du[k] - v_s[k]*r_s[k], 0.0, u_s[k], 0.0, 0.0])
-            Phi5_list.append([dv[k] + u_s[k]*r_s[k], 0.0, 0.0, v_s[k], 0.0])
-            Phi5_list.append([0.0, dr[k], 0.0, 0.0, r_s[k]])
-
     Phi9 = np.asarray(Phi9_list, dtype=float)
-    Phi6 = np.asarray(Phi6_list, dtype=float)
-    Phi5 = np.asarray(Phi5_list, dtype=float)
     Tau = np.asarray(Tau_list, dtype=float)
+    lb9 = [25.0, 25.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    ub9 = [400.0, 400.0, 50.0, 300.0, 300.0, 300.0, 300.0, 100.0, 100.0]
+    return lsq_linear(Phi9, Tau, bounds=(lb9, ub9)).x
 
-    lb9 = [25.0, 25.0, 2.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-    ub9 = [100.0, 100.0, 20.0, 250.0, 250.0, 250.0, 250.0, 100.0, 100.0]
-    theta9_ls = lsq_linear(Phi9, Tau, bounds=(lb9, ub9)).x
 
-    lb6 = [25.0, 25.0, 2.0, 0.0, 0.0, 0.0]
-    ub6 = [100.0, 100.0, 20.0, 250.0, 250.0, 100.0]
-    t6 = lsq_linear(Phi6, Tau, bounds=(lb6, ub6)).x
-    theta6_ls = np.array([t6[0], t6[1], t6[2], t6[3], 0.0, t6[4], 0.0, t6[5], 0.0])
-
-    lb5 = [25.0, 2.0, 0.0, 0.0, 0.0]
-    ub5 = [100.0, 20.0, 250.0, 250.0, 100.0]
-    t5 = lsq_linear(Phi5, Tau, bounds=(lb5, ub5)).x
-    theta5_ls = np.array([t5[0], t5[0], t5[1], t5[2], 0.0, t5[3], 0.0, t5[4], 0.0])
-
-    return theta9_ls, theta6_ls, theta5_ls
+def lag_uv(nu_sim: np.ndarray, lag: int = None) -> np.ndarray:
+    """Measured u, v lag the true velocities by UV_LAG samples (camera-based estimate); r (gyro) does not.
+    Returns the simulated velocities as the sensor would report them: u, v delayed, r unchanged."""
+    lag = UV_LAG if lag is None else lag
+    out = nu_sim.copy()
+    if lag > 0:
+        out[lag:, :2] = nu_sim[:-lag, :2]
+        out[:lag, :2] = nu_sim[0, :2]
+    return out
 
 
 def refine_stage2_whitebox(datasets, theta9_ls):
@@ -343,7 +326,7 @@ def refine_stage2_whitebox(datasets, theta9_ls):
     def sim_residuals(p):
         res_list = []
         for d in datasets:
-            nu_sim = simulate_fossen_velocities(d['t'], d['tau'], d['nu_meas'][0], p)
+            nu_sim = lag_uv(simulate_fossen_velocities(d['t'], d['tau'], d['nu_meas'][0], p))   # sensor lag on u, v
             err_u = (nu_sim[:, 0] - d['u']) * w_u
             err_v = (nu_sim[:, 1] - d['v']) * w_v
             err_r = (nu_sim[:, 2] - d['r']) * w_r
@@ -354,31 +337,16 @@ def refine_stage2_whitebox(datasets, theta9_ls):
             res_list.append(np.concatenate([err_u, err_v, err_r, err_psi]))
         return np.concatenate(res_list)
 
-    lb_phys = np.array([25.0, 25.0, 2.0, 1.0, 0.0, 1.0, 0.0, 0.2, 0.0])
+    # warm start inside physical bounds, then widen the bounds (single 9-parameter result)
+    lb_phys = np.array([25.0, 25.0, 0.5, 1.0, 0.0, 1.0, 0.0, 0.2, 0.0])
     ub_phys = np.array([100.0, 100.0, 20.0, 300.0, 300.0, 300.0, 300.0, 100.0, 100.0])
-    opt_phys = least_squares(sim_residuals, theta9_ls, bounds=(lb_phys, ub_phys), loss='soft_l1', max_nfev=2000)
-    theta9_phys = opt_phys.x
-
+    tol = dict(ftol=1e-12, xtol=1e-12, gtol=1e-12)                 # long refinement: tight tolerances
+    o1 = least_squares(sim_residuals, theta9_ls, bounds=(lb_phys, ub_phys), loss='soft_l1', max_nfev=3000, **tol)
     lb_free = np.array([25.0, 25.0, 0.5, 1.0, 0.0, 1.0, 0.0, 0.2, 0.0])
     ub_free = np.array([450.0, 450.0, 80.0, 500.0, 400.0, 500.0, 400.0, 100.0, 100.0])
-    opt_free = least_squares(sim_residuals, theta9_phys, bounds=(lb_free, ub_free), loss='soft_l1', max_nfev=2500)
-    theta9_opt = opt_free.x
-
-    def sim_residuals_6(p6):
-        p_full = np.array([p6[0], p6[1], p6[2], p6[3], 0.0, p6[4], 0.0, p6[5], 0.0])
-        return sim_residuals(p_full)
-
-    p6_0 = np.array([theta9_opt[0], theta9_opt[1], theta9_opt[2],
-                     theta9_opt[3] + 20.0, theta9_opt[5] + 15.0, theta9_opt[7] + 1.5])
-    opt_6 = least_squares(
-        sim_residuals_6, p6_0,
-        bounds=([25.0, 25.0, 0.5, 1.0, 1.0, 0.2], [450.0, 450.0, 80.0, 500.0, 500.0, 100.0]),
-        loss='soft_l1', max_nfev=1500
-    )
-    t6 = opt_6.x
-    theta6_opt = np.array([t6[0], t6[1], t6[2], t6[3], 0.0, t6[4], 0.0, t6[5], 0.0])
-
-    return theta9_phys, theta9_opt, theta6_opt
+    o2 = least_squares(sim_residuals, o1.x, bounds=(lb_free, ub_free), loss='soft_l1', max_nfev=6000, **tol)
+    print(f"stage 2: phase 1 {o1.nfev} evaluations ({o1.message}); phase 2 {o2.nfev} evaluations ({o2.message})")
+    return o2.x
 
 
 def compute_metrics(y_true: np.ndarray, y_pred: np.ndarray):
@@ -409,51 +377,19 @@ def vec_to_dict(theta: np.ndarray):
     }
 
 
-def save_parameter_files(out_dir: Path, theta9_ls, theta9_phys, theta9_opt, theta6_opt, theta5_ls):
-    json_path = out_dir / "identified_models_pladypos.json"
-    models_json = {
-        "stage1_linear_least_squares_9param": vec_to_dict(theta9_ls),
-        "stage2_whitebox_refined_bounded_9param": vec_to_dict(theta9_phys),
-        "stage2_whitebox_refined_optimal_9param": vec_to_dict(theta9_opt),
-        "stage2_whitebox_delta_bounded": vec_to_dict(theta9_phys - theta9_ls),
-        "stage2_whitebox_delta_optimal": vec_to_dict(theta9_opt - theta9_ls),
-        "linear_6_parameters_refined": vec_to_dict(theta6_opt),
-        "symmetric_5_parameters_ls": vec_to_dict(theta5_ls),
+def save_model(theta9_ls, theta9_opt, rmse):
+    """model.json: stage 1 and stage 2 parameters, thrust curve and RMSE per experiment (u, v, r)."""
+    out = {
+        "vessel": "PlaDyPos (usv5)",
+        "model": "3-DOF Fossen, 9 parameters [m11, m22, m33, Xu, Xuu, Yv, Yvv, Nr, Nrr] (positive damping convention)",
+        "thrust_curve": "thrust_curve.json",
+        "settings": {"stage1_savgol_window": SG_WIN, "uv_lag_samples": UV_LAG},
+        "stage1_least_squares": vec_to_dict(theta9_ls),
+        "stage2_refined": vec_to_dict(theta9_opt),
+        "rmse_u_v_r": rmse,
     }
-    with open(json_path, "w", encoding="utf-8") as fp:
-        json.dump(models_json, fp, indent=4)
-
-    param_csv = out_dir / "fossen_3dof_parameters.csv"
-    names = ["m11", "m22", "m33", "Xu", "Xuu", "Yv", "Yvv", "Nr", "Nrr"]
-    symbols = ["m - X_du", "m - Y_dv", "Iz - N_dr", "X_u", "X_uu", "Y_v", "Y_vv", "N_r", "N_rr"]
-    units = ["kg", "kg", "kg*m^2", "N*s/m", "N*s^2/m^2", "N*s/m", "N*s^2/m^2", "N*m*s/rad", "N*m*s^2/rad^2"]
-    with open(param_csv, "w", encoding="utf-8") as f:
-        f.write("parameter,symbol,units,stage1_linear_LS,delta_bounded,stage2_bounded_final,delta_optimal,stage2_optimal_final,linear_6param\n")
-        for i in range(9):
-            f.write(
-                f"{names[i]},{symbols[i]},{units[i]},"
-                f"{theta9_ls[i]:.6f},{theta9_phys[i]-theta9_ls[i]:.6f},{theta9_phys[i]:.6f},"
-                f"{theta9_opt[i]-theta9_ls[i]:.6f},{theta9_opt[i]:.6f},{theta6_opt[i]:.6f}\n"
-            )
-
-    param_yaml = out_dir / "fossen_3dof_parameters.yaml"
-    with open(param_yaml, "w", encoding="utf-8") as f:
-        f.write("# White-Box 3-DOF Fossen Models Identified for PlaDyPos\n")
-        f.write("pladypos_fossen_3dof:\n")
-        f.write("  stage1_linear_least_squares:\n")
-        for k, v in vec_to_dict(theta9_ls).items():
-            f.write(f"    {k}: {v:.6f}\n")
-        f.write("  stage2_whitebox_refined_bounded:\n")
-        for k, v in vec_to_dict(theta9_phys).items():
-            f.write(f"    {k}: {v:.6f}\n")
-        f.write("  stage2_whitebox_refined_optimal:\n")
-        for k, v in vec_to_dict(theta9_opt).items():
-            f.write(f"    {k}: {v:.6f}\n")
-        f.write("  linear_6_parameters:\n")
-        for k, v in vec_to_dict(theta6_opt).items():
-            f.write(f"    {k}: {v:.6f}\n")
-
-    return json_path, param_csv, param_yaml
+    (HERE / "model.json").write_text(json.dumps(out, indent=4))
+    return HERE / "model.json"
 
 
 # ==============================================================================
@@ -530,30 +466,23 @@ def dict_to_vec(d: dict) -> np.ndarray:
 
 
 def main():
-    data_dir = Path("/home/brayan/ros2_ws/src/pladypos/experiments/processed_data")
-    datasets = load_experiments(data_dir)
-    json_path = data_dir / "identified_models_pladypos.json"
-
-    if json_path.exists():
-        with open(json_path, "r", encoding="utf-8") as fp:
-            saved = json.load(fp)
-        theta9_ls = dict_to_vec(saved["stage1_linear_least_squares_9param"])
-        theta9_phys = dict_to_vec(saved["stage2_whitebox_refined_bounded_9param"])
-        theta9_opt = dict_to_vec(saved["stage2_whitebox_refined_optimal_9param"])
-        theta6_opt = dict_to_vec(saved["linear_6_parameters_refined"])
-        theta5_ls = dict_to_vec(saved["symmetric_5_parameters_ls"])
-    else:
-        theta9_ls, theta6_ls, theta5_ls = identify_stage1_linear_ls(datasets)
-        theta9_phys, theta9_opt, theta6_opt = refine_stage2_whitebox(datasets, theta9_ls)
-        save_parameter_files(data_dir, theta9_ls, theta9_phys, theta9_opt, theta6_opt, theta5_ls)
-
+    datasets = load_experiments(DATA_DIR)
+    theta9_ls = identify_stage1_linear_ls(datasets)
+    theta9_opt = refine_stage2_whitebox(datasets, theta9_ls)
+    rm = lambda a, b: [round(float(x), 4) for x in np.sqrt(np.mean((a - b) ** 2, axis=0))]
+    rmse = {}
+    for d in datasets:
+        nu_ls = lag_uv(simulate_fossen_velocities(d['t'], d['tau'], d['nu_meas'][0], theta9_ls))
+        nu_op = lag_uv(simulate_fossen_velocities(d['t'], d['tau'], d['nu_meas'][0], theta9_opt))
+        rmse[d['name']] = {"stage1": rm(nu_ls, d['nu_meas']), "stage2": rm(nu_op, d['nu_meas'])}
+        print(f"  {d['name']}: RMSE u,v,r  stage 1 {rmse[d['name']]['stage1']}  stage 2 {rmse[d['name']]['stage2']}")
+    path = save_model(theta9_ls, theta9_opt, rmse)
+    print("stage 1:", {k: round(v, 3) for k, v in vec_to_dict(theta9_ls).items()})
+    print("stage 2:", {k: round(v, 3) for k, v in vec_to_dict(theta9_opt).items()})
     for d in datasets:
         d['nu_opt'] = simulate_fossen_velocities(d['t'], d['tau'], d['nu_meas'][0], theta9_opt)
-        d['eta_full_opt'], d['eta_kin_opt'] = integrate_fossen_kinematics(d['t'], d['nu_opt'], d['eta_meas'][0], psi_meas=d['psi'])
-
-    pdf_path = data_dir / "fossen_3dof_identification_report.pdf"
-    generate_pdf_report(pdf_path, datasets)
-    print(f"[Success] Academic PDF report saved to: {pdf_path}")
+    generate_pdf_report(HERE / "report.pdf", datasets)
+    print(f"saved {path} and {HERE / 'report.pdf'}")
 
 
 if __name__ == "__main__":

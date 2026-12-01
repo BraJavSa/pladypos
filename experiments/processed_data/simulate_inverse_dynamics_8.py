@@ -25,15 +25,15 @@ COLOR_GREEN = '#2E8B57'
 COLOR_GRAY = '#6B7280'
 
 DEFAULT_MODEL = {
-    "m11": 219.872606,
-    "m22": 230.539377,
-    "m33": 9.584423,
-    "Xu": 136.221265,
-    "Xuu": 77.904259,
-    "Yv": 109.897561,
-    "Yvv": 52.401440,
-    "Nr": 14.456386,
-    "Nrr": 2.194899,
+    "m11": 28.944808,
+    "m22": 38.524132,
+    "m33": 1.759612,
+    "Xu": 33.579519,
+    "Xuu": 0.855104,
+    "Yv": 20.406021,
+    "Yvv": 15.347214,
+    "Nr": 2.930326,
+    "Nrr": 0.348654,
 }
 
 D_ARM = 0.65 / np.sqrt(2.0)
@@ -48,15 +48,15 @@ PHI_ALLOC = np.array([
 PHI_PINV = np.linalg.pinv(PHI_ALLOC)
 
 RICHARDS_PARAMS = {
-    'A_pos': 0.000001, 'K_pos': 40.0209,
-    'B_pos': 2.6249,   'v_pos': 0.1615,
-    'C_pos': 0.9432,   'M_pos': 0.00001,
-    'maxForceFwd': 36.3827,
-    'A_neg': -31.4990, 'K_neg': -0.00001,
-    'B_neg': 3.6986,   'v_neg': 0.3264,
-    'C_neg': 0.9713,   'M_neg': -1.0000,
-    'maxForceRev': -28.4393,
-    'deadzone': 0.01
+    'A_pos': 1e-06, 'K_pos': 500.000000,
+    'B_pos': 2.069822,   'v_pos': 0.100673,
+    'C_pos': 1.383623,   'M_pos': 1e-05,
+    'maxForceFwd': 8.349216,
+    'A_neg': -8.000065, 'K_neg': -1e-05,
+    'B_neg': 3.501379,   'v_neg': 0.911514,
+    'C_neg': 0.961836,   'M_neg': -1.000000,
+    'maxForceRev': -4.180447,
+    'deadzone': 0.010000
 }
 
 
@@ -268,12 +268,10 @@ def rk4_step_fossen(eta, nu, tau, dt, model):
 
 def run_simulation():
     data_dir = Path(__file__).resolve().parent
-    json_path = data_dir / "identified_models_pladypos.json"
-
+    json_path = data_dir.parent.parent / "config" / "model_params.json"   # single source of the model
     if json_path.exists():
         with open(json_path, "r", encoding="utf-8") as fp:
-            models_data = json.load(fp)
-        model = models_data.get("stage2_whitebox_refined_optimal_9param", DEFAULT_MODEL)
+            model = json.load(fp)["parameters"]
     else:
         model = DEFAULT_MODEL.copy()
 

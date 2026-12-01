@@ -58,15 +58,15 @@ PHI_ALLOC = np.array([
 ], dtype=float)
 
 RICHARDS_PARAMS = {
-    'A_pos': 0.000001, 'K_pos': 40.0209,
-    'B_pos': 2.6249,   'v_pos': 0.1615,
-    'C_pos': 0.9432,   'M_pos': 0.00001,
-    'maxForceFwd': 36.3827,
-    'A_neg': -31.4990, 'K_neg': -0.00001,
-    'B_neg': 3.6986,   'v_neg': 0.3264,
-    'C_neg': 0.9713,   'M_neg': -1.0000,
-    'maxForceRev': -28.4393,
-    'deadzone': 0.01
+    'A_pos': 1e-06, 'K_pos': 500.000000,
+    'B_pos': 2.069822,   'v_pos': 0.100673,
+    'C_pos': 1.383623,   'M_pos': 1e-05,
+    'maxForceFwd': 8.349216,
+    'A_neg': -8.000065, 'K_neg': -1e-05,
+    'B_neg': 3.501379,   'v_neg': 0.911514,
+    'C_neg': 0.961836,   'M_neg': -1.000000,
+    'maxForceRev': -4.180447,
+    'deadzone': 0.010000
 }
 
 

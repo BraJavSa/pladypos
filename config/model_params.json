@@ -1,15 +1,16 @@
 {
   "vessel_name": "PlaDyPos (usv5)",
   "model_type": "3dof_fossen_whitebox_9param",
+  "source": "experiments/identification/model.json (stage 2, refined)",
   "parameters": {
-    "m11": 219.872606,
-    "m22": 230.539377,
-    "m33": 9.584423,
-    "Xu": 136.221265,
-    "Xuu": 77.904259,
-    "Yv": 109.897561,
-    "Yvv": 52.401440,
-    "Nr": 14.456386,
-    "Nrr": 2.194899
+    "m11": 28.944808,
+    "m22": 38.524132,
+    "m33": 1.759612,
+    "Xu": 33.579519,
+    "Xuu": 0.855104,
+    "Yv": 20.406021,
+    "Yvv": 15.347214,
+    "Nr": 2.930326,
+    "Nrr": 0.348654
   }
 }
