@@ -13,7 +13,6 @@ install(PROGRAMS
   src/python_nodes/serial_bridge.py
   src/python_nodes/teleop_mixer.py
   src/python_nodes/visual_tag_estimator.py
-  src/python_nodes/visual_imu_fusion.py
   src/python_nodes/direct_usv_fusion.py
   src/python_nodes/control_example.py
   src/python_nodes/gcs_error_control_plotter.py
