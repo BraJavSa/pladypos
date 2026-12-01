@@ -1,7 +1,7 @@
 {
   "vessel_name": "PlaDyPos (usv5)",
   "model_type": "3dof_fossen_whitebox_9param",
-  "source": "identification/model.json (stage 2)",
+  "source": "model_identification/model.json (stage 2)",
   "parameters": {
     "m11": 28.944808,
     "m22": 38.524132,

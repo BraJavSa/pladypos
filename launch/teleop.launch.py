@@ -11,7 +11,7 @@ def generate_launch_description():
     Standalone Manual Teleoperation Launch File (Laptop, ROS_DOMAIN_ID=0):
     Launches joy_node + teleop_mixer_node to manually position the USV with the joystick.
     Stop this launch file (Ctrl+C) once the boat is positioned before launching the
-    autonomous controller on the USV (`ros2 launch pladypos inverse_dynamics_8.launch.py`).
+    autonomous controller on the USV (`ros2 launch pladypos control_example.launch.py`).
     """
     pkg_share = get_package_share_directory('pladypos')
     usv_id = 5

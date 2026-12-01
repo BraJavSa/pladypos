@@ -8,7 +8,7 @@ Two-stage white-box identification of the 3-DOF Fossen model of PlaDyPos (9 para
 Thrust: Richards curve of config/thrusters_config.json. The surge and sway velocities of these experiments lag the
 thrust by ~300 ms (camera-based estimate); both stages account for it (UV_LAG).
 Output (next to this script): model.json (stage 1, stage 2, RMSE per experiment) and report.pdf.
-Usage:  python3 identification/identify.py          (from the pladypos package root)
+Usage:  python3 model_identification/identify.py          (from the pladypos package root)
 Then copy the stage 2 parameters to config/model_params.json.
 """
 

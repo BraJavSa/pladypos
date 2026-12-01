@@ -18,18 +18,17 @@ scp \
   "${PKG_ROOT}/src/python_nodes/visual_tag_estimator.py" \
   "${PKG_ROOT}/src/python_nodes/direct_usv_fusion.py" \
   "${PKG_ROOT}/src/python_nodes/teleop_mixer.py" \
-  "${PKG_ROOT}/src/python_nodes/pool_boundary_publisher.py" \
-  "${PKG_ROOT}/src/python_nodes/inverse_dynamics_controller.py" \
+  "${PKG_ROOT}/src/python_nodes/control_example.py" \
   "${PKG_ROOT}/config/zenoh_config.json5" \
   "${PKG_ROOT}/bin/zenoh-bridge-ros2dds" \
   "${PKG_ROOT}/launch/start_all_cameras.launch.py" \
-  "${PKG_ROOT}/scripts/run_controller_8.sh" \
+  "${PKG_ROOT}/scripts/run_control_example.sh" \
   rawfie:~/ros2-camera-test/config/
 
 echo "=========================================================="
 echo " 2. Restarting rawfie container (strictly camera .204 / 0354)"
 echo "=========================================================="
-ssh rawfie "chmod +x ~/ros2-camera-test/config/*.py ~/ros2-camera-test/config/zenoh-bridge-ros2dds ~/ros2-camera-test/config/run_controller_8.sh && cd ~/ros2-camera-test && ./multicam-streaming.bash 0354"
+ssh rawfie "chmod +x ~/ros2-camera-test/config/*.py ~/ros2-camera-test/config/zenoh-bridge-ros2dds ~/ros2-camera-test/config/run_control_example.sh && cd ~/ros2-camera-test && ./multicam-streaming.bash 0354"
 
 echo "=========================================================="
 echo " Server rawfie deployed and running!"

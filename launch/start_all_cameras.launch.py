@@ -14,8 +14,7 @@ def generate_launch_description():
       4. static_transform_publisher -> TF camera -> odom
       5. direct_usv_fusion.py -> fuses /usv5/visual_odom + /usv5/imu/data (or camera-only fallback
          when IMU is absent) -> /usv5/odometry/filtered + TF odom -> usv5_odom
-      6. pool_boundary_publisher.py -> publishes pool walls & 70% Figure-8 on /pool_boundary
-      7. zenoh-bridge-ros2dds router on tcp/0.0.0.0:7447 (-d 10 --no-multicast-scouting)
+      6. zenoh-bridge-ros2dds router on tcp/0.0.0.0:7447 (-d 10 --no-multicast-scouting)
     """
     active_cam_id = '0354'
     calib = '/config/calibration_536890354.yaml'

@@ -2,7 +2,7 @@
 """
 Extracts the experiments recorded in bags/exp_*/ (.mcap) into data/exp_*.csv (time, pose, body velocities u, v, r
 and the four PWM commands), the input of identify.py.
-Usage:  python3 identification/bag_to_csv.py          (from the pladypos package root)
+Usage:  python3 model_identification/bag_to_csv.py          (from the pladypos package root)
 """
 
 import csv

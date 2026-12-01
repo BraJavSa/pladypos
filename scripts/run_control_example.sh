@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 export ROS_DOMAIN_ID=10
 source /opt/ros/jazzy/setup.bash
-exec python3 /config/inverse_dynamics_controller.py --ros-args \
+exec python3 /config/control_example.py --ros-args \
   -p center_x:=-0.5713 \
   -p center_y:=-1.2731 \
   -p scale_factor:=0.70 \

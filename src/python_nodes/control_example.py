@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-inverse_dynamics_controller.py
-==============================
-Real-Time 30 Hz 3-DOF Fossen Inverse Dynamics Trajectory Tracking Controller
+control_example.py
+==================
+Example controller: real-time 30 Hz 3-DOF Fossen inverse-dynamics trajectory tracking
 for the PlaDyPos USV tracking a centered 70% Figure-8 inside the pool.
 
 Key Features:
@@ -11,7 +11,7 @@ Key Features:
    no abrupt initial rotation step.
 2. Position-Prioritized & Symmetric Thruster Allocation:
    - Bounds thruster forces symmetrically within [-4.0, +4.0] N (inside the reverse
-     saturation limit of -4.18 N, thruster gains of Table I) so yaw torque NEVER creates parasitic (x, y) drift
+     saturation limit of -4.18 N) so yaw torque NEVER creates parasitic (x, y) drift
      from forward/reverse thruster asymmetry.
    - Prioritizes (tau_u, tau_v) position holding over yaw torque tau_r.
 3. Ultra-Lightweight RViz Visualization:
@@ -80,7 +80,7 @@ RICHARDS_PARAMS = {
     'deadzone': 0.010000
 }
 
-# Symmetric per-thruster limit [N] so reverse saturation (-4.18 N, thruster gains of Table I) never causes parasitic XY drift
+# Symmetric per-thruster limit [N] so reverse saturation (-4.18 N) never causes parasitic XY drift
 F_SYM_MAX = 4.0
 
 
@@ -146,7 +146,7 @@ def quat_to_yaw(w: float, x: float, y: float, z: float) -> float:
 
 class InverseDynamicsControllerNode(Node):
     def __init__(self):
-        super().__init__('inverse_dynamics_controller')
+        super().__init__('control_example')
 
         # Pool-centered Figure-8 parameters (70% of experimental pool bounds)
         self.declare_parameter('center_x', -0.5713)
@@ -633,8 +633,8 @@ class InverseDynamicsControllerNode(Node):
                 out_dir = candidate_dirs[-1]
             out_dir.mkdir(parents=True, exist_ok=True)
             ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-            csv_file = out_dir / f"realtime_inverse_dynamics_{ts}.csv"
-            latest_file = out_dir / "realtime_inverse_dynamics_30Hz.csv"
+            csv_file = out_dir / f"control_example_{ts}.csv"
+            latest_file = out_dir / "control_example_latest.csv"
             header = [
                 "t",
                 "x_ref", "y_ref", "psi_ref",

@@ -2,7 +2,7 @@
 """Stage 1 vs stage 2 vs measurements, per experiment (u, v, r). The simulated u, v include the ~300 ms
 lag of the measured surge and sway velocities (same comparison as the identification).
 Reads model.json (identify.py). Output: stages.pdf / .png next to this script.
-Usage:  python3 identification/plot_stages.py          (from the pladypos package root)
+Usage:  python3 model_identification/plot_stages.py          (from the pladypos package root)
 """
 import json
 import sys

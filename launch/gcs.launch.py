@@ -10,7 +10,7 @@ from launch_ros.actions import Node
 def generate_launch_description():
     """
     GCS Visualization Launch File (Laptop, ROS_DOMAIN_ID=0):
-    Launches ONLY RViz2, static TF (camera -> odom), and pool boundary markers.
+    Launches ONLY RViz2 and the static TF (camera -> odom). Pool boundary markers: experimental_tools package.
     Does NOT launch joystick/teleop so manual control never overwrites autonomous control.
     Use `ros2 launch pladypos teleop.launch.py` in a separate terminal when manual joystick
     positioning is needed.
@@ -49,19 +49,7 @@ def generate_launch_description():
         ]
     )
 
-    # 2. Local Pool & Figure-8 Reference Marker Publisher (ensures RViz always displays pool + Figure-8)
-    pool_boundary_node = Node(
-        package='pladypos',
-        executable='pool_boundary_publisher.py',
-        name='pool_boundary_publisher_gcs',
-        output='screen',
-        parameters=[{
-            'frame_id': 'odom',
-            'marker_topic': '/pool_boundary'
-        }]
-    )
-
-    # 3. RViz2 Monitoring Window (displays pool boundary, Figure-8 reference, USV TF, and executed path)
+    # 2. RViz2 Monitoring Window (displays pool boundary, Figure-8 reference, USV TF, and executed path)
     rviz_node = Node(
         package='rviz2',
         executable='rviz2',
@@ -76,6 +64,5 @@ def generate_launch_description():
         use_rviz_arg,
         water_depth_arg,
         static_tf_camera_to_odom,
-        pool_boundary_node,
         rviz_node,
     ])

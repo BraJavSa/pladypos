@@ -30,7 +30,7 @@ sudo apt install -y python3-opencv python3-yaml python3-numpy python3-serial \
 
 > [!TIP]
 > **Onboard USV Installation without Direct Internet:**
-> If the USV onboard computer cannot access the Internet directly on the vehicle's local network, refer to [usv_ssh_proxy.md](file:///home/brayan/ros2_ws/src/pladypos/src/python_nodes/extras/usv_ssh_proxy.md) to route `apt update`, `apt install`, and `git pull` through an SSH SOCKS5 reverse proxy tunnel (`socks5h://127.0.0.1:8888`).
+> If the USV onboard computer cannot access the Internet directly on the vehicle's local network, refer to [usv_ssh_proxy.md](src/python_nodes/extras/usv_ssh_proxy.md) to route `apt update`, `apt install`, and `git pull` through an SSH SOCKS5 reverse proxy tunnel (`socks5h://127.0.0.1:8888`).
 
 ---
 
@@ -149,7 +149,7 @@ ros2 launch pladypos core.launch.py use_joy:=true
    ```
    > [!IMPORTANT]
    > **Overhead Cameras Prerequisite (`ssh rawfie`):**
-   > Before launching visual localization, the pool overhead cameras must be activated via SSH on the camera master server (`ssh rawfie`). Your PC must have an authorized SSH access key or you must consult the password. See [usv_ssh_proxy.md](file:///home/brayan/ros2_ws/src/pladypos/src/python_nodes/extras/usv_ssh_proxy.md) for details.
+   > Before launching visual localization, the pool overhead cameras must be activated via SSH on the camera master server (`ssh rawfie`). Your PC must have an authorized SSH access key or you must consult the password. See [usv_ssh_proxy.md](src/python_nodes/extras/usv_ssh_proxy.md) for details.
 
 ---
 
@@ -227,14 +227,13 @@ When using manual Spektrum RC control (Channel 4 is set to `1705`), the channel 
 
 The 3-DOF Fossen model of PlaDyPos (9 parameters) is in `config/model_params.json` and the thrust curve of the
 thrusters (Richards curve, normalized command to Newtons) in `config/thrusters_config.json`. Both were identified from
-pool experiments; the data, the scripts and the results are in [`identification/`](identification/README.md).
+pool experiments; the data, the scripts and the results are in [`model_identification/`](model_identification/README.md).
 
-An inverse-dynamics trajectory-tracking controller is included as an example of how to use the model, the thruster
-allocation and the PWM interface. With the core system running on the boat, launch it with one of:
+`control_example.py` is an inverse-dynamics trajectory-tracking controller (figure eight, period 90 s) included as an
+example of how to use the model, the thruster allocation and the PWM interface. With the core system running on the
+boat:
 
 ```bash
-ros2 launch pladypos inverse_dynamics_8.launch.py   # figure eight, period 90 s
-ros2 launch pladypos inverse_dynamics_2.launch.py   # figure eight, period 70 s
-ros2 launch pladypos inverse_dynamics_3.launch.py   # figure eight, period 65 s
+ros2 launch pladypos control_example.launch.py
 ```
 

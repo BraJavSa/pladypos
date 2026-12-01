@@ -4,9 +4,9 @@
 identified from six experiments in the pool. Run from the `pladypos` package root:
 
 ```bash
-python3 identification/bag_to_csv.py     # bags/exp_*/ (.mcap) -> data/exp_*.csv  (only if the bags change)
-python3 identification/identify.py       # two-stage identification -> model.json, report.pdf (a few minutes)
-python3 identification/plot_stages.py    # stage 1 vs stage 2 vs measurements -> stages.pdf
+python3 model_identification/bag_to_csv.py     # bags/exp_*/ (.mcap) -> data/exp_*.csv  (only if the bags change)
+python3 model_identification/identify.py       # two-stage identification -> model.json, report.pdf (a few minutes)
+python3 model_identification/plot_stages.py    # stage 1 vs stage 2 vs measurements -> stages.pdf
 ```
 
 | Folder / file | Content |
