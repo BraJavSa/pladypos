@@ -41,6 +41,11 @@ ros2 launch pladypos control_example.launch.py
 ```
 Con `Ctrl + C` los motores quedan en neutro (`1500 us`) y se guarda el CSV de la prueba.
 
+Para ver en vivo los errores y las acciones de control, en la laptop:
+```bash
+ros2 run pladypos gcs_error_control_plotter.py
+```
+
 ## Servidor `rawfie`
 
 Para actualizar los nodos del servidor y reiniciar la cámara `.204` desde la laptop:
