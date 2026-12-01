@@ -1,7 +1,14 @@
-# PlaDyPos
+# PlaDyPos: ROS 2 update and model identification
 
-ROS 2 Jazzy (Ubuntu 24.04) package of the **PlaDyPos USV**: thruster and radio interface, IMU, visual localization in the
-pool, joystick teleoperation, the identified dynamic model and an example controller.
+This repository updates the software of the **PlaDyPos USV** to ROS 2 (Jazzy, Ubuntu 24.04) and identifies its dynamic
+model from pool experiments. It provides two things:
+
+1. **ROS 2 software of the vehicle.** Thruster and radio interface (Arduino), IMU, visual localization in the pool
+   (overhead camera and AprilTag, fused with the IMU), joystick teleoperation and communication through Zenoh, together
+   with an example controller that shows how to command the vehicle.
+2. **Model identification.** The 3-DOF Fossen model (9 parameters) identified from pool experiments in two stages
+   (linear least squares, then a nonlinear refinement on the simulated response), with the data, the scripts and the
+   identified parameters ready to use in `config/`.
 
 - **Step-by-step operation in the pool:** [USER_GUIDE.md](USER_GUIDE.md) (Spanish)
 - **Firmware, calibration, thruster order and radio channels:** [docs/hardware.md](docs/hardware.md)
