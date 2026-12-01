@@ -220,3 +220,21 @@ When using manual Spektrum RC control (Channel 4 is set to `1705`), the channel 
 * **Channel 4:** Control Mode Switch:
   * `1705` (High): **Radio Control Mode** (takes priority).
   * `343` (Low): **PC / ROS 2 Joystick Mode** (default fallback when radio signal is off).
+
+---
+
+## 7. Dynamic Model and Example Controller
+
+The 3-DOF Fossen model of PlaDyPos (9 parameters) is in `config/model_params.json` and the thrust curve of the
+thrusters (Richards curve, normalized command to Newtons) in `config/thrusters_config.json`. Both were identified from
+pool experiments; the data, the scripts and the results are in [`identification/`](identification/README.md).
+
+An inverse-dynamics trajectory-tracking controller is included as an example of how to use the model, the thruster
+allocation and the PWM interface. With the core system running on the boat, launch it with one of:
+
+```bash
+ros2 launch pladypos inverse_dynamics_8.launch.py   # figure eight, period 90 s
+ros2 launch pladypos inverse_dynamics_2.launch.py   # figure eight, period 70 s
+ros2 launch pladypos inverse_dynamics_3.launch.py   # figure eight, period 65 s
+```
+

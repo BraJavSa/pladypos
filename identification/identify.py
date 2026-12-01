@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Step 2. Two-stage white-box identification of the 3-DOF Fossen model of PlaDyPos (9 parameters
-[m11, m22, m33, Xu, Xuu, Yv, Yvv, Nr, Nrr]) from the experiments in ../processed_data/exp_*.csv.
+Two-stage white-box identification of the 3-DOF Fossen model of PlaDyPos (9 parameters
+[m11, m22, m33, Xu, Xuu, Yv, Yvv, Nr, Nrr]) from the experiments in data/exp_*.csv.
   - Stage 1: constrained linear least squares on the equation of motion.
   - Stage 2: refinement of the same 9 parameters by nonlinear least squares on the open-loop simulation.
-Thrust: thrust_curve.json (step 1). The surge and sway velocities of these experiments lag the thrust by ~300 ms
-(camera-based estimate); both stages account for it (UV_LAG).
+Thrust: Richards curve of config/thrusters_config.json. The surge and sway velocities of these experiments lag the
+thrust by ~300 ms (camera-based estimate); both stages account for it (UV_LAG).
 Output (next to this script): model.json (stage 1, stage 2, RMSE per experiment) and report.pdf.
-Usage:  python3 experiments/identification/identify.py          (from the pladypos package root)
-Then copy the stage 2 parameters to config/model_params.json and the curve to config/thrusters_config.json.
+Usage:  python3 identification/identify.py          (from the pladypos package root)
+Then copy the stage 2 parameters to config/model_params.json.
 """
 
 import json
@@ -62,8 +62,8 @@ PHI_ALLOC = np.array([
 ], dtype=float)
 
 HERE = Path(__file__).resolve().parent
-DATA_DIR = HERE.parent / 'processed_data'
-RICHARDS_PARAMS = json.loads((HERE / 'thrust_curve.json').read_text())['richards']
+DATA_DIR = HERE / 'data'
+RICHARDS_PARAMS = json.loads((HERE.parent / 'config' / 'thrusters_config.json').read_text())['thruster_curve']
 
 
 def pwm_to_cmd(pwm_us: np.ndarray, pwm_neutral: float = 1500.0, pwm_scale: float = 400.0) -> np.ndarray:
@@ -382,7 +382,7 @@ def save_model(theta9_ls, theta9_opt, rmse):
     out = {
         "vessel": "PlaDyPos (usv5)",
         "model": "3-DOF Fossen, 9 parameters [m11, m22, m33, Xu, Xuu, Yv, Yvv, Nr, Nrr] (positive damping convention)",
-        "thrust_curve": "thrust_curve.json",
+        "thrust_curve": "config/thrusters_config.json",
         "settings": {"stage1_savgol_window": SG_WIN, "uv_lag_samples": UV_LAG},
         "stage1_least_squares": vec_to_dict(theta9_ls),
         "stage2_refined": vec_to_dict(theta9_opt),

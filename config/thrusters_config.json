@@ -29,7 +29,7 @@
     "maxForceRev": -4.180447,
     "deadzone": 0.01,
     "min_force_threshold_N": 0.15,
-    "thruster_model": "Averaged thruster gains, F = K n|n| (experiments/identification/thrust_curve.json)"
+    "thruster_model": "Averaged thruster gains, F = K n|n|, fitted with the Richards curve"
   },
   "thrusters": [
     {
