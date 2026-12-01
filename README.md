@@ -132,14 +132,13 @@ ros2 launch pladypos core.launch.py
 # If the gamepad joystick is connected directly to the USV:
 ros2 launch pladypos core.launch.py use_joy:=true
 ```
-*(If you only need to run the IMU without the motor/radio bridge, you can still run `ros2 launch pladypos imu.launch.py`)*
 
 ### 3.2 On the GCS (Control PC)
 
 1. **Manual Joystick Teleoperation:**
-   Publishes joystick input from a connected gamepad:
+   Publishes joystick input from a connected gamepad (stop it before launching an autonomous controller):
    ```bash
-   ros2 launch pladypos manual_control.launch.py
+   ros2 launch pladypos teleop.launch.py
    ```
 
 2. **Visual Localization & Pose Fusion:**
@@ -163,7 +162,7 @@ ros2 run pladypos motor_mapper.py
 This utility will pulse each motor at 30% thrust for 4 seconds, prompt you to select its physical location, and dynamically save the configuration to `config/motor_mapping.yaml`. The mixer node (`teleop_mixer.py`) automatically loads this file at startup.
 
 ### 4.2 IMU RViz2 Real-Time Visualization
-The onboard launch files (`core.launch.py` and `imu.launch.py`) automatically broadcast the zero-referenced TF transform (`odom -> imu_link`) out of the box:
+The onboard launch file (`core.launch.py`) automatically broadcasts the zero-referenced TF transform (`odom -> imu_link`) out of the box:
 1. Run the USV launch on the boat:
    ```bash
    ros2 launch pladypos core.launch.py
