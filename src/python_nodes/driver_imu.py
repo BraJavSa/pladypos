@@ -189,18 +189,9 @@ class ImuDriverNode(Node):
 
         _t_ms, ax, ay, az, gx, gy, gz, mx, my, mz = parsed
 
-        # Z-axis sign correction: in this face-up physical mounting at rest,
-        # raw Z reads ~ -1g instead of +1g.
-        az = -az
-
-        # Gyroscope chirality correction: yaw and pitch were inverted
-        # (rotating opposite to real motion) while roll was correct.
-        # This occurs when gyro axes follow left-hand convention instead of
-        # the right-hand ENU convention expected by Madgwick.
-        # Invert gy and gz to correct rotation directions.
-        gy = -gy
-        gz = -gz
-
+        # Native FRD / NED convention (+x forward, +y right, +z down):
+        # At rest face-up, az ~ -1g (proper acceleration pointing up = -z_FRD),
+        # +gx = roll right, +gy = pitch up, +gz = yaw clockwise (turning right).
         mx -= self.ox
         my -= self.oy
         mz -= self.oz

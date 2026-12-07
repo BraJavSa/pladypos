@@ -82,7 +82,7 @@ def generate_launch_description():
         parameters=[{
             'use_mag': True,
             'publish_tf': False,
-            'world_frame': 'enu',
+            'world_frame': 'ned',
             'use_magnetic_field_msg': True,
             'gain': 0.1,
             'zeta': 0.0,

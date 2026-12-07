@@ -40,23 +40,6 @@
       "arduino_pin": "A0",
       "position_body_m": {
         "x": 0.325,
-        "y": -0.325
-      },
-      "azimuth_deg": 45.0,
-      "force_direction_body": {
-        "cos_alpha": 0.7071067811865476,
-        "sin_alpha": 0.7071067811865475
-      },
-      "moment_arm_m": 0.4596194077712559
-    },
-    {
-      "index": 1,
-      "motor_id": 2,
-      "code": "FL",
-      "name": "Front Left (Proa Babor)",
-      "arduino_pin": "A1",
-      "position_body_m": {
-        "x": 0.325,
         "y": 0.325
       },
       "azimuth_deg": -45.0,
@@ -67,28 +50,28 @@
       "moment_arm_m": -0.4596194077712559
     },
     {
+      "index": 1,
+      "motor_id": 2,
+      "code": "FL",
+      "name": "Front Left (Proa Babor)",
+      "arduino_pin": "A1",
+      "position_body_m": {
+        "x": 0.325,
+        "y": -0.325
+      },
+      "azimuth_deg": 45.0,
+      "force_direction_body": {
+        "cos_alpha": 0.7071067811865476,
+        "sin_alpha": 0.7071067811865475
+      },
+      "moment_arm_m": 0.4596194077712559
+    },
+    {
       "index": 2,
       "motor_id": 3,
       "code": "BR",
       "name": "Back Right (Popa Estribor)",
       "arduino_pin": "A2",
-      "position_body_m": {
-        "x": -0.325,
-        "y": -0.325
-      },
-      "azimuth_deg": 135.0,
-      "force_direction_body": {
-        "cos_alpha": -0.7071067811865475,
-        "sin_alpha": 0.7071067811865476
-      },
-      "moment_arm_m": -0.4596194077712559
-    },
-    {
-      "index": 3,
-      "motor_id": 4,
-      "code": "BL",
-      "name": "Back Left (Popa Babor)",
-      "arduino_pin": "A3",
       "position_body_m": {
         "x": -0.325,
         "y": 0.325
@@ -99,6 +82,23 @@
         "sin_alpha": -0.7071067811865476
       },
       "moment_arm_m": 0.4596194077712559
+    },
+    {
+      "index": 3,
+      "motor_id": 4,
+      "code": "BL",
+      "name": "Back Left (Popa Babor)",
+      "arduino_pin": "A3",
+      "position_body_m": {
+        "x": -0.325,
+        "y": -0.325
+      },
+      "azimuth_deg": 135.0,
+      "force_direction_body": {
+        "cos_alpha": -0.7071067811865475,
+        "sin_alpha": 0.7071067811865476
+      },
+      "moment_arm_m": -0.4596194077712559
     }
   ]
 }

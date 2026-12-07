@@ -1,14 +1,37 @@
+import os
+import yaml
 from launch import LaunchDescription
 from launch.actions import ExecuteProcess, SetEnvironmentVariable
 from launch_ros.actions import Node
 
 
+def _select_active_camera():
+    """Reads /config/cameras_select.yaml and returns (cam_id, guid, calib) for the enabled camera."""
+    default = ('0354', '10.250.253.204', '/config/calibration_536890354.yaml')
+    cfg_path = '/config/cameras_select.yaml'
+    if not os.path.exists(cfg_path):
+        return default
+    try:
+        with open(cfg_path, 'r', encoding='utf-8') as f:
+            data = yaml.safe_load(f) or {}
+        for cam in (data.get('cameras') or {}).values():
+            if cam.get('enable', False):
+                return (
+                    str(cam['frame_id']),
+                    str(cam['ip']),
+                    str(cam['calib']),
+                )
+    except Exception:
+        pass
+    return default
+
+
 def generate_launch_description():
     """
     Server launch file on rawfie (inside ros2_streaming_container):
-      - Isolates server DDS to ROS_DOMAIN_ID=10 so camera_0354 and DDS discovery NEVER
+      - Isolates server DDS to ROS_DOMAIN_ID=10 so the camera and DDS discovery NEVER
         collide with USV (ROS_DOMAIN_ID=5) on the 10.0.10.0/16 subnet.
-      1. Strictly ONLY camera .204 (camera_0354)
+      1. Strictly ONLY the single enabled camera from /config/cameras_select.yaml (default .204 / 0354)
       2. web_video_server (port 8082) + stream_guard.py (port 8083)
       3. visual_tag_estimator.py -> /usv5/visual_odom (publish_tf:=false)
       4. static_transform_publisher -> TF camera -> odom
@@ -16,24 +39,23 @@ def generate_launch_description():
          when IMU is absent) -> /usv5/odometry/filtered + TF odom -> usv5_odom
       6. zenoh-bridge-ros2dds router on tcp/0.0.0.0:7447 (-d 10 --no-multicast-scouting)
     """
-    active_cam_id = '0354'
-    calib = '/config/calibration_536890354.yaml'
+    active_cam_id, cam_guid, calib = _select_active_camera()
 
     nodes = [
         SetEnvironmentVariable('ROS_DOMAIN_ID', '10'),
     ]
 
-    # 1. Strictly Camera .204 (0354) ONLY
+    # 1. Strictly ONLY the selected camera
     driver_node = Node(
         package='camera_aravis2',
         executable='camera_driver_gv',
-        name='camera_0354',
-        namespace='camera_0354',
+        name=f'camera_{active_cam_id}',
+        namespace=f'camera_{active_cam_id}',
         output='screen',
         emulate_tty=True,
         parameters=[{
-            'guid': '10.250.253.204',
-            'frame_id': '0354',
+            'guid': cam_guid,
+            'frame_id': active_cam_id,
             'camera_info_urls': [f'file://{calib}'],
             'TransportLayerControl': {
                 'GevSCPSPacketSize': 1440

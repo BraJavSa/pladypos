@@ -169,15 +169,16 @@ class DirectUsvFusion(Node):
 
         now_sec = self.get_clock().now().nanoseconds * 1e-9
 
-        # Camera optical frame -> pool odom frame (x_odom = x_c, y_odom = -y_c, z = 0.0)
+        # Camera optical frame is already NED (+x right/North, +y down/East, +z down into pool)
         raw_x = pos.x
-        raw_y = -pos.y
+        raw_y = pos.y
 
-        # Transform quaternion with Rx(pi): (x_q, y_q, z_q, w_q) = (qw, -qz, qy, -qx)
-        x_q = ori.w
-        y_q = -ori.z
-        z_q = ori.y
+        # Body frame FRD (+x forward, +y right, +z down): R_ned_frd = R_cam_tag @ Rx(pi)
+        # Quaternion right-multiplication by q_Rx(pi) = (0, 1, 0, 0): (w, x, y, z) -> (-x, w, z, -y)
         w_q = -ori.x
+        x_q = ori.w
+        y_q = ori.z
+        z_q = -ori.y
 
         norm = math.sqrt(x_q * x_q + y_q * y_q + z_q * z_q + w_q * w_q)
         if norm > 1e-12:
@@ -188,7 +189,7 @@ class DirectUsvFusion(Node):
         else:
             w_q, x_q, y_q, z_q = 1.0, 0.0, 0.0, 0.0
 
-        # Gating: Reject inverted Z (normal must point upwards into ceiling)
+        # Gating: Reject inverted Z (FRD +Z must point down into the water, aligned with NED +Z)
         z_dot = 1.0 - 2.0 * (x_q * x_q + y_q * y_q)
         if z_dot <= 0.0:
             return
