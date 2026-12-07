@@ -161,6 +161,10 @@ class FossenEKF:
         self.H_cam[1, 1] = 1.0
         self.H_cam[2, 2] = 1.0
 
+        self.bias_gate = 0.0          # sigma of the gyro innovation that marks a bias step (0: off)
+        self.bias_persist = 3         # consecutive gyro samples beyond the gate
+        self.bias_count = 0
+
         self.H_r = np.zeros((1, 7), dtype=float)
         self.H_r[0, 5] = 1.0
         self.H_r[0, 6] = 1.0
@@ -237,6 +241,18 @@ class FossenEKF:
         y_innov = float(r_meas) - (self.x[5] + self.x[6])
         PHt = self.P[:, 5] + self.P[:, 6]
         S = float(PHt[5] + PHt[6] + self.R_imu_r)
+        # Gyro bias steps (T1, Dec 2026: jumps of 0.05-0.1 rad/s that persist, not followed by the motion). The model
+        # predicts r, so a persistent gyro innovation beyond bias_gate sigma is a bias step: the bias variance is
+        # inflated and the step goes to b_r instead of r (and of the heading).
+        if self.bias_gate > 0.0 and y_innov * y_innov > self.bias_gate ** 2 * S:
+            self.bias_count += 1
+            if self.bias_count >= self.bias_persist:
+                self.P[6, 6] += y_innov * y_innov
+                PHt = self.P[:, 5] + self.P[:, 6]
+                S = float(PHt[5] + PHt[6] + self.R_imu_r)
+                self.bias_count = 0
+        else:
+            self.bias_count = 0
         K = PHt / S
         self.x = self.x + K * y_innov
         self.x[2] = normalize_angle(self.x[2])
@@ -299,6 +315,11 @@ class DirectUsvFusion(Node):
         # innovation is taken against the estimate at the image time (state history) and applied now. The delay is
         # measured per frame from the stamp; camera_delay_sec is used if the stamp is invalid. Assuming a delay
         # larger than the real one destabilizes the filter (offline replay: diverges at +0.08 s), smaller is safe.
+        # Gyro bias steps (T1 run 5, Dec 2026: the gyro offset jumps by 0.05-0.1 rad/s and stays; the old filter put
+        # the step into r, the controller answered with a torque spike and the heading moved by up to 0.1 rad). A gyro
+        # innovation beyond bias_gate sigma (model-predicted r) is taken as a bias step (0: off).
+        self.declare_parameter('bias_gate', 3.0)
+        self.declare_parameter('bias_persist', 1)
         self.declare_parameter('camera_delay_comp', True)
         self.declare_parameter('camera_delay_sec', 0.09)
         self.declare_parameter('camera_delay_max', 0.30)
@@ -319,6 +340,8 @@ class DirectUsvFusion(Node):
         self.ekf.Q = np.diag([gp('q_pos'), gp('q_pos'), gp('q_psi'), gp('q_vel'), gp('q_vel'), gp('q_r'), gp('q_bias')])
         self.ekf.R_cam = np.diag([gp('r_cam_pos') ** 2, gp('r_cam_pos') ** 2, gp('r_cam_psi') ** 2])
         self.ekf.R_imu_r = gp('r_gyro') ** 2
+        self.ekf.bias_gate = gp('bias_gate')
+        self.ekf.bias_persist = int(self.get_parameter('bias_persist').value)
         self.delay_comp = bool(self.get_parameter('camera_delay_comp').value)
         self.delay_default = gp('camera_delay_sec')
         self.delay_max = gp('camera_delay_max')
@@ -351,7 +374,7 @@ class DirectUsvFusion(Node):
             "Fossen Model-Based 7-State EKF Fusion ready on server (NED/FRD, camera + IMU + /usv5/pwm_out); "
             f"q_pos {gp('q_pos'):g} q_psi {gp('q_psi'):g} q_vel {gp('q_vel'):g} q_bias {gp('q_bias'):g} "
             f"r_cam_pos {gp('r_cam_pos'):g} r_cam_psi {gp('r_cam_psi'):g} r_gyro {gp('r_gyro'):g} q_r {gp('q_r'):g} "
-            f"camera delay compensation {self.delay_comp} (default {self.delay_default:g} s)"
+            f"bias_gate {gp('bias_gate'):g} camera delay compensation {self.delay_comp} (default {self.delay_default:g} s)"
         )
 
     def _now_sec(self) -> float:
