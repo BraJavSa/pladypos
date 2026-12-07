@@ -111,7 +111,7 @@ def generate_launch_description():
     )
     nodes.append(visual_tag_estimator)
 
-    # 4. Static TF: camera -> odom (water_depth = 5.1 m, Rx(pi))
+    # 4. Static TF: camera -> odom (NED: water is +5.1 m along +Z_cam, same orientation = identity)
     static_tf_camera_to_odom = Node(
         package='tf2_ros',
         executable='static_transform_publisher',
@@ -121,10 +121,10 @@ def generate_launch_description():
             '--x', '0.0',
             '--y', '0.0',
             '--z', '5.1',
-            '--qx', '1.0',
+            '--qx', '0.0',
             '--qy', '0.0',
             '--qz', '0.0',
-            '--qw', '0.0',
+            '--qw', '1.0',
             '--frame-id', 'camera',
             '--child-frame-id', 'odom'
         ]

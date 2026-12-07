@@ -40,10 +40,10 @@ def generate_launch_description():
             '--x', '0.0',
             '--y', '0.0',
             '--z', LaunchConfiguration('water_depth'),
-            '--qx', '1.0',
+            '--qx', '0.0',
             '--qy', '0.0',
             '--qz', '0.0',
-            '--qw', '0.0',
+            '--qw', '1.0',
             '--frame-id', 'camera',
             '--child-frame-id', 'odom'
         ]
