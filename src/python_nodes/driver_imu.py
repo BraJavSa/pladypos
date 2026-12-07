@@ -189,9 +189,13 @@ class ImuDriverNode(Node):
 
         _t_ms, ax, ay, az, gx, gy, gz, mx, my, mz = parsed
 
-        # Native FRD / NED convention (+x forward, +y right, +z down):
-        # At rest face-up, az ~ -1g (proper acceleration pointing up = -z_FRD),
-        # +gx = roll right, +gy = pitch up, +gz = yaw clockwise (turning right).
+        # FRD / NED convention (+x forward, +y right, +z down):
+        # - At rest face-up, raw az ~ -1g (matches FRD +z down).
+        # - On this physical Razor IMU mounting, raw gz is negative when turning right (CW);
+        #   invert gy and gz so +gz is clockwise (turning right) in FRD.
+        gy = -gy
+        gz = -gz
+
         mx -= self.ox
         my -= self.oy
         mz -= self.oz
