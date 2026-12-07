@@ -33,7 +33,7 @@ from rclpy.executors import ExternalShutdownException
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import Imu
 from std_msgs.msg import Float32MultiArray
-from geometry_msgs.msg import TransformStamped
+from geometry_msgs.msg import PoseStamped, TransformStamped
 from tf2_ros import TransformBroadcaster
 
 
@@ -311,6 +311,11 @@ class DirectUsvFusion(Node):
         self.declare_parameter('q_bias', 0.0005)
         self.declare_parameter('r_cam_pos', 0.020)
         self.declare_parameter('r_cam_psi', 0.030)
+        # Scale of the identified damping (u, v, r). The model was identified at full thrust only; in T1 (Dec 2026)
+        # the controller's integral term cancelled 69-83 % of the damping feedforward in every axis and run: at low
+        # commands the vehicle needs 20-30 % of that damping. With the full damping the filter predicts too little
+        # velocity and the camera keeps pulling the estimate forward (the vehicle ran ~4 cm ahead). [1, 1, 1] = model.
+        self.declare_parameter('damping_scale', [0.30, 0.30, 0.25])
 
         self.visual_odom_topic = self.get_parameter('visual_odom_topic').value
         self.imu_topic = self.get_parameter('imu_topic').value
@@ -323,12 +328,20 @@ class DirectUsvFusion(Node):
         self.visual_timeout_sec = float(self.get_parameter('visual_timeout_sec').value)
 
         model, richards, B = _load_vehicle_model()
+        ds = [float(s) for s in self.get_parameter('damping_scale').value]
+        model = dict(model)
+        for keys, s in ((('Xu', 'Xuu'), ds[0]), (('Yv', 'Yvv'), ds[1]), (('Nr', 'Nrr'), ds[2])):
+            for k in keys:
+                model[k] *= s
         self.ekf = FossenEKF(model, B, richards)
         gp = lambda n: float(self.get_parameter(n).value)
         self.ekf.Q = np.diag([gp('q_pos'), gp('q_pos'), gp('q_psi'), gp('q_vel'), gp('q_vel'), 0.25, gp('q_bias')])
         self.ekf.R_cam = np.diag([gp('r_cam_pos') ** 2, gp('r_cam_pos') ** 2, gp('r_cam_psi') ** 2])
 
         self.odom_pub = self.create_publisher(Odometry, self.odom_topic, 10)
+        # raw AprilTag pose (NED x, y, yaw; header = stamp of /usv5/visual_odom) for the model identification:
+        # /usv5/visual_odom is not bridged by Zenoh, this topic is
+        self.cam_pub = self.create_publisher(PoseStamped, '/usv5/camera_pose', 10)
         self.tf_broadcaster = TransformBroadcaster(self)
 
         self.create_subscription(Odometry, self.visual_odom_topic, self.visual_cb, 10)
@@ -351,7 +364,7 @@ class DirectUsvFusion(Node):
         self.get_logger().info(
             "Fossen Model-Based 7-State EKF Fusion ready on server (NED/FRD, camera + IMU + /usv5/pwm_out); "
             f"q_pos {gp('q_pos'):g} q_psi {gp('q_psi'):g} q_vel {gp('q_vel'):g} q_bias {gp('q_bias'):g} "
-            f"r_cam_pos {gp('r_cam_pos'):g} r_cam_psi {gp('r_cam_psi'):g}"
+            f"r_cam_pos {gp('r_cam_pos'):g} r_cam_psi {gp('r_cam_psi'):g} damping_scale {ds}"
         )
 
     def _now_sec(self) -> float:
@@ -422,6 +435,13 @@ class DirectUsvFusion(Node):
 
         cam_yaw = math.atan2(2.0 * (w_q * z_q + x_q * y_q), 1.0 - 2.0 * (y_q * y_q + z_q * z_q))
         now_sec = self._now_sec()
+
+        cp = PoseStamped()
+        cp.header.stamp = msg.header.stamp
+        cp.header.frame_id = 'odom'
+        cp.pose.position.x, cp.pose.position.y = raw_x, raw_y
+        cp.pose.orientation.z, cp.pose.orientation.w = math.sin(0.5 * cam_yaw), math.cos(0.5 * cam_yaw)
+        self.cam_pub.publish(cp)
 
         if not self.has_visual:
             self.ekf.reset_pose(raw_x, raw_y, cam_yaw)

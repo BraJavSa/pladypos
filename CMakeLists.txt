@@ -15,6 +15,7 @@ install(PROGRAMS
   src/python_nodes/visual_tag_estimator.py
   src/python_nodes/direct_usv_fusion.py
   src/python_nodes/control_example.py
+  src/python_nodes/identification_experiment.py
   src/python_nodes/gcs_error_control_plotter.py
   scripts/start_zenoh_gcs.sh
   scripts/start_zenoh_usv.sh
