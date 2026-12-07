@@ -4,7 +4,7 @@ identification_experiment.py
 Short open-loop experiments for the identification (program 'identification', ~5 min) and the validation (program
 'validation', ~2 min) of the 3-DOF model of PlaDyPos, focused on the commands the controllers use (|mu| <= 0.7).
 
-Why: the model of config/model_params.json was identified with the joystick at full command (|mu| = 1) and a fixed
+Why: an earlier model had been identified with the joystick at full command (|mu| = 1) and a fixed
 thrust curve; at |mu| ~ 0.1-0.4 it needs only 20-30 % of its damping (T1, Dec 2026). Those six full-command
 experiments are kept: they cover |mu| = 1, these cover the low range.
 
@@ -75,15 +75,13 @@ def _share_file(name):
 
 
 class Thrusters:
-    """Allocation matrix and Richards thrust curve of config/thrusters_config.json (only used by the PD)."""
+    """Allocation matrix and thrust model f = k+- mu|mu| of config/thrusters_config.json (only used by the PD)."""
 
     def __init__(self):
         cfg = json.loads(_share_file('thrusters_config.json').read_text())
         c = cfg['thruster_curve']
-        self.pos = dict(A=c['A_pos'], K=c['K_pos'], B=c['B_pos'], v=c['v_pos'], C=c['C_pos'], M=c['M_pos'])
-        self.neg = dict(A=c['A_neg'], K=c['K_neg'], B=c['B_neg'], v=c['v_neg'], C=c['C_neg'], M=c['M_neg'])
-        self.tmax, self.tmin = c['maxForceFwd'], c['maxForceRev']
-        self.thr_min = c.get('min_force_threshold_N', 0.15)
+        self.kp, self.kn = float(c['k_pos']), float(c['k_neg'])
+        self.tmax, self.tmin = self.kp, -self.kn
         cols = []
         for t in cfg['thrusters']:
             a = math.radians(t['azimuth_deg'])
@@ -92,23 +90,9 @@ class Thrusters:
         self.B = np.array(cols).T
         self.BP = np.linalg.pinv(self.B)
 
-    @staticmethod
-    def _rich(m, p):
-        return p['A'] + (p['K'] - p['A']) / (p['C'] + math.exp(-p['B'] * (m - p['M']))) ** (1.0 / p['v'])
-
-    @staticmethod
-    def _rich_inv(T, p):
-        return p['M'] - math.log(((p['K'] - p['A']) / (T - p['A'])) ** p['v'] - p['C']) / p['B']
-
     def mu_from_thrust(self, f):
-        if abs(f) < self.thr_min:
-            return 0.0
-        try:
-            if f > 0.0:
-                return float(np.clip(self._rich_inv(min(f, self.tmax - 1e-6), self.pos), 0.0, 1.0))
-            return float(np.clip(self._rich_inv(max(f, self.tmin + 1e-6), self.neg), -1.0, 0.0))
-        except (ValueError, ZeroDivisionError):
-            return 1.0 if f > 0.0 else -1.0
+        m = math.sqrt(max(f, 0.0) / self.kp) if f >= 0.0 else -math.sqrt(-f / self.kn)
+        return float(np.clip(m, -1.0, 1.0))
 
     def mu_from_tau(self, tau):
         f = np.clip(self.BP @ np.asarray(tau, float), self.tmin, self.tmax)

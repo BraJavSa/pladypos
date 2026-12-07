@@ -11,7 +11,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PKG_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 echo "=========================================================="
-echo " 1. Copying nodes & Zenoh v1.10.2 to rawfie:/home/uw/ros2-camera-test/config/"
+echo " 1. Copying nodes, model (model_params.json, thrusters_config.json) & Zenoh v1.10.2 to rawfie:/home/uw/ros2-camera-test/config/"
 echo "=========================================================="
 ssh rawfie "docker stop ros2_streaming_container >/dev/null 2>&1 || true; rm -f ~/ros2-camera-test/config/zenoh-bridge-ros2dds"
 scp \
@@ -19,6 +19,8 @@ scp \
   "${PKG_ROOT}/src/python_nodes/direct_usv_fusion.py" \
   "${PKG_ROOT}/src/python_nodes/teleop_mixer.py" \
   "${PKG_ROOT}/src/python_nodes/control_example.py" \
+  "${PKG_ROOT}/config/model_params.json" \
+  "${PKG_ROOT}/config/thrusters_config.json" \
   "${PKG_ROOT}/config/zenoh_config.json5" \
   "${PKG_ROOT}/bin/zenoh-bridge-ros2dds" \
   "${PKG_ROOT}/launch/start_all_cameras.launch.py" \

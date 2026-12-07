@@ -11,25 +11,13 @@
     "half_range_us": 400.0
   },
   "thruster_curve": {
-    "type": "richards_asymmetric",
-    "description": "Asymmetric generalized logistic (Richards) curve mapping normalized command u in [-1, 1] to thrust T in [N]",
-    "A_pos": 1e-06,
-    "K_pos": 500.0,
-    "B_pos": 2.069822,
-    "v_pos": 0.100673,
-    "C_pos": 1.383623,
-    "M_pos": 1e-05,
-    "maxForceFwd": 8.349216,
-    "A_neg": -8.000065,
-    "K_neg": -1e-05,
-    "B_neg": 3.501379,
-    "v_neg": 0.911514,
-    "C_neg": 0.961836,
-    "M_neg": -1.0,
-    "maxForceRev": -4.180447,
-    "deadzone": 0.01,
-    "min_force_threshold_N": 0.15,
-    "thruster_model": "Averaged thruster gains, F = K n|n|, fitted with the Richards curve"
+    "type": "k_mu_abs_mu",
+    "description": "f = k_pos mu|mu| for mu >= 0, k_neg mu|mu| for mu < 0, mu = normalized command in [-1, 1]",
+    "k_pos": 8.4925,
+    "k_neg": 4.2175,
+    "maxForceFwd": 8.4925,
+    "maxForceRev": -4.2175,
+    "inverse": "mu = sqrt(f / k_pos) for f >= 0, -sqrt(-f / k_neg) for f < 0"
   },
   "thrusters": [
     {

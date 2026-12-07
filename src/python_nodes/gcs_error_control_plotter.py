@@ -9,7 +9,7 @@ Reads:
   2. /pool_boundary (visualization_msgs/Marker, ns="figure8_target"): desired position (xd, yd)
      (and computes desired tangent heading psi_d from the Figure-8 geometry)
   3. /usv5/pwm_out (std_msgs/Float32MultiArray): 4 thruster PWM commands from the boat controller,
-     reconstructing the exact applied control actions (Tu [N], Tv [N], Tr [N*m]) via the Richards
+     reconstructing the exact applied control actions (Tu [N], Tv [N], Tr [N*m]) via the thrust model f = k+- mu|mu|
      thrust model and X-thruster allocation matrix PHI_ALLOC.
 
 Displays a real-time window with 3 subplots (dual Y-axis on each):
@@ -44,7 +44,7 @@ from visualization_msgs.msg import Marker
 
 
 # ==============================================================================
-# THRUSTER ALLOCATION & RICHARDS FORWARD MODEL (cmd in [-1, 1] -> Thrust [N])
+# THRUSTER ALLOCATION & THRUST MODEL f = k+- mu|mu| (cmd in [-1, 1] -> Thrust [N])
 # ==============================================================================
 D_ARM = 0.65 / math.sqrt(2.0)  # 0.459619 m
 COS45 = math.cos(math.radians(45.0))
@@ -57,35 +57,13 @@ PHI_ALLOC = np.array([
     [ D_ARM, -D_ARM, -D_ARM,  D_ARM]
 ], dtype=float)
 
-RICHARDS_PARAMS = {
-    'A_pos': 1e-06, 'K_pos': 500.000000,
-    'B_pos': 2.069822,   'v_pos': 0.100673,
-    'C_pos': 1.383623,   'M_pos': 1e-05,
-    'maxForceFwd': 8.349216,
-    'A_neg': -8.000065, 'K_neg': -1e-05,
-    'B_neg': 3.501379,   'v_neg': 0.911514,
-    'C_neg': 0.961836,   'M_neg': -1.000000,
-    'maxForceRev': -4.180447,
-    'deadzone': 0.010000
-}
+K_POS, K_NEG = 8.4925, 4.2175      # thrust f = K_POS mu|mu| (mu >= 0), K_NEG mu|mu| (mu < 0) [N]
 
 
-def cmd_to_thrust_richards(cmd: np.ndarray) -> np.ndarray:
-    """Maps normalized thruster commands [-1, 1] to physical thrust [N]."""
-    cmd_s = np.clip(np.asarray(cmd, dtype=float), -1.0, 1.0)
-    T = np.zeros_like(cmd_s, dtype=float)
-    p = RICHARDS_PARAMS
-    pos_mask = cmd_s > p['deadzone']
-    neg_mask = cmd_s < -p['deadzone']
-    if np.any(pos_mask):
-        c_pos = cmd_s[pos_mask]
-        denom_pos = (p['C_pos'] + np.exp(-p['B_pos'] * (c_pos - p['M_pos']))) ** (1.0 / p['v_pos'])
-        T[pos_mask] = np.clip(p['A_pos'] + (p['K_pos'] - p['A_pos']) / denom_pos, 0.0, p['maxForceFwd'])
-    if np.any(neg_mask):
-        c_neg = cmd_s[neg_mask]
-        denom_neg = (p['C_neg'] + np.exp(-p['B_neg'] * (c_neg - p['M_neg']))) ** (1.0 / p['v_neg'])
-        T[neg_mask] = np.clip(p['A_neg'] + (p['K_neg'] - p['A_neg']) / denom_neg, p['maxForceRev'], 0.0)
-    return T
+def cmd_to_thrust(cmd: np.ndarray) -> np.ndarray:
+    """Maps normalized thruster commands [-1, 1] to thrust [N]."""
+    c = np.clip(np.asarray(cmd, dtype=float), -1.0, 1.0)
+    return np.where(c >= 0.0, K_POS, K_NEG) * c * np.abs(c)
 
 
 def wrap_to_pi(angle: float) -> float:
@@ -256,7 +234,7 @@ class GCSErrorControlPlotter(Node):
                 elif "Back Left" in position or "BL" in position:
                     u_BL = val
 
-        f_motors = cmd_to_thrust_richards(np.array([u_FR, u_FL, u_BR, u_BL], dtype=float))
+        f_motors = cmd_to_thrust(np.array([u_FR, u_FL, u_BR, u_BL], dtype=float))
         tau = PHI_ALLOC @ f_motors
         with self.lock:
             self.Tu = float(tau[0])

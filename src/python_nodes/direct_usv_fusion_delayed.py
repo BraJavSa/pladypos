@@ -8,7 +8,7 @@ State vector: x = [x, y, psi, u, v, r, b_r, d_u, d_v, d_r, b_ax, b_ay]^T
   b_r, b_a: gyro and accelerometer biases; d: body-frame acceleration absorbing model mismatch and external forces (random walk).
 
 1. Prediction (30 Hz and on every measurement): identified 3-DOF Fossen model driven by the thrust of /usv5/pwm_out
-   (asymmetric Richards curve, allocation matrix B) plus d. Stops if the camera is lost for > visual_timeout_sec.
+   (thrust f = k+- mu|mu|, allocation matrix B) plus d. Stops if the camera is lost for > visual_timeout_sec.
 2. IMU (/usv5/imu/data) at its full rate: gyro r + b_r. Optional (use_accel, off): accelerometer
    (u_dot - r v, v_dot + r u) + b_a against the model accelerations + d; it needs gravity compensation first.
    The IMU orientation gives roll/pitch only (visualization).
@@ -33,22 +33,16 @@ from geometry_msgs.msg import TransformStamped
 from tf2_ros import TransformBroadcaster
 
 
-# Default stage-2 identified 9-parameter Fossen model (pladypos/config/model_params.json)
+# Identified 3-DOF Fossen model (pladypos/config/model_params.json, model_identification/)
 DEFAULT_MODEL = {
-    'm11': 28.944808, 'm22': 38.524132, 'm33': 1.759612,
-    'Xu': 33.579519,  'Xuu': 0.855104,
-    'Yv': 20.406021,  'Yvv': 15.347214,
-    'Nr': 2.930326,   'Nrr': 0.348654,
+    'm11': 22.0686, 'm22': 21.8039, 'm33': 0.713,
+    'Xu': 1.5484, 'Xuu': 33.6047,
+    'Yv': 2.4308, 'Yvv': 32.3963,
+    'Nr': 0.1545, 'Nrr': 1.3448,
 }
 
-# Asymmetric Richards thrust curve (pladypos/config/thrusters_config.json)
-DEFAULT_RICHARDS = {
-    'A_pos': 1e-06,     'K_pos': 500.0,   'B_pos': 2.069822, 'v_pos': 0.100673, 'C_pos': 1.383623, 'M_pos': 1e-05,
-    'maxForceFwd': 8.349216,
-    'A_neg': -8.000065, 'K_neg': -1e-05,  'B_neg': 3.501379, 'v_neg': 0.911514, 'C_neg': 0.961836, 'M_neg': -1.0,
-    'maxForceRev': -4.180447,
-    'deadzone': 0.01,
-}
+# Thrust of each thruster f = k_pos mu|mu| (mu >= 0), k_neg mu|mu| (mu < 0) (pladypos/config/thrusters_config.json)
+DEFAULT_THRUST = {'k_pos': 8.4925, 'k_neg': 4.2175}
 
 # FRD thruster geometry: RF, LF, RB, LB (Arduino channels 1..4)
 DEFAULT_THR_FRD = [
@@ -91,7 +85,7 @@ def euler_to_quat(roll, pitch, yaw):
 
 def _load_vehicle_model():
     model = dict(DEFAULT_MODEL)
-    richards = dict(DEFAULT_RICHARDS)
+    thrust = dict(DEFAULT_THRUST)
     B = np.array([
         [math.cos(math.radians(a)), math.sin(math.radians(a)),
          x * math.sin(math.radians(a)) - y * math.cos(math.radians(a))]
@@ -117,9 +111,9 @@ def _load_vehicle_model():
             try:
                 tdata = json.load(open(tp, 'r', encoding='utf-8'))
                 if 'thruster_curve' in tdata:
-                    for k, v in tdata['thruster_curve'].items():
-                        if isinstance(v, (int, float)):
-                            richards[k] = float(v)
+                    for k in thrust:
+                        if k in tdata['thruster_curve']:
+                            thrust[k] = float(tdata['thruster_curve'][k])
                 if 'thrusters' in tdata:
                     thrs = sorted(tdata['thrusters'], key=lambda item: item['index'])
                     B = np.column_stack([
@@ -131,22 +125,12 @@ def _load_vehicle_model():
                 break
             except Exception:
                 pass
-    return model, richards, B
+    return model, thrust, B
 
 
-def _richards_thrust(mu: float, r: dict) -> float:
-    dz = r['deadzone']
-    if mu > dz:
-        val = r['A_pos'] + (r['K_pos'] - r['A_pos']) / (
-            r['C_pos'] + math.exp(-r['B_pos'] * (mu - r['M_pos']))
-        ) ** (1.0 / r['v_pos'])
-        return min(r['maxForceFwd'], max(0.0, val))
-    if mu < -dz:
-        val = r['A_neg'] + (r['K_neg'] - r['A_neg']) / (
-            r['C_neg'] + math.exp(-r['B_neg'] * (mu - r['M_neg']))
-        ) ** (1.0 / r['v_neg'])
-        return max(r['maxForceRev'], min(0.0, val))
-    return 0.0
+def _thrust(mu: float, k: dict) -> float:
+    mu = min(1.0, max(-1.0, mu))
+    return (k['k_pos'] if mu >= 0.0 else k['k_neg']) * mu * abs(mu)
 
 
 class FossenEKF:
@@ -164,10 +148,10 @@ class FossenEKF:
 
     NX = 12
 
-    def __init__(self, model: dict, B: np.ndarray, richards: dict):
+    def __init__(self, model: dict, B: np.ndarray, thrust: dict):
         self.p = model
         self.B = B
-        self.richards = richards
+        self.thrust = thrust
         self.x = np.zeros(self.NX, dtype=float)
         self.P = np.diag([0.5, 0.5, 0.5, 0.2, 0.2, 0.2, 0.05, 0.05, 0.05, 0.2, 0.04, 0.04])
 
@@ -219,7 +203,7 @@ class FossenEKF:
         self.P = P.copy()
 
     def tau_from_mu(self, mu) -> np.ndarray:
-        f = np.array([_richards_thrust(float(np.clip(m, -1.0, 1.0)), self.richards) for m in mu], dtype=float)
+        f = np.array([_thrust(float(m), self.thrust) for m in mu], dtype=float)
         return self.B @ f
 
     def predict(self, dt: float, tau: np.ndarray):
@@ -478,8 +462,8 @@ class DirectUsvFusion(Node):
         self.max_camera_delay = float(self.get_parameter('max_camera_delay').value)
         self.use_accel = bool(self.get_parameter('use_accel').value)
 
-        model, richards, B = _load_vehicle_model()
-        self.ekf = FossenEKF(model, B, richards)
+        model, thrust, B = _load_vehicle_model()
+        self.ekf = FossenEKF(model, B, thrust)
         self.ekf.set_trust(float(self.get_parameter('q_vel').value), float(self.get_parameter('q_dist').value))
         self.fusion = DelayedFusion(self.ekf, horizon=max(1.0, self.max_camera_delay + 0.4))
 

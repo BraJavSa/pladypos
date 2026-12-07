@@ -67,46 +67,17 @@ PHI_ALLOC = np.array([
 ], dtype=float)
 PHI_PINV = np.linalg.pinv(PHI_ALLOC)
 
-# Identified Asymmetric Richards Thruster Curve Parameters
-RICHARDS_PARAMS = {
-    'A_pos': 1e-06, 'K_pos': 500.000000,
-    'B_pos': 2.069822,   'v_pos': 0.100673,
-    'C_pos': 1.383623,   'M_pos': 1e-05,
-    'maxForceFwd': 8.349216,
-    'A_neg': -8.000065, 'K_neg': -1e-05,
-    'B_neg': 3.501379,   'v_neg': 0.911514,
-    'C_neg': 0.961836,   'M_neg': -1.000000,
-    'maxForceRev': -4.180447,
-    'deadzone': 0.010000
-}
+# Thrust of each thruster f = K_POS mu|mu| (mu >= 0), K_NEG mu|mu| (mu < 0) (config/thrusters_config.json)
+K_POS, K_NEG = 8.4925, 4.2175
 
-# Symmetric per-thruster limit [N] so reverse saturation (-4.18 N) never causes parasitic XY drift
+# Symmetric per-thruster limit [N] so reverse saturation (-4.22 N) never causes parasitic XY drift
 F_SYM_MAX = 4.0
 
 
-def thrust_to_cmd_richards(T_des: np.ndarray) -> np.ndarray:
-    """Analytical inverse of the asymmetric Richards thrust model: Newtons -> cmd in [-1, 1]."""
-    p = RICHARDS_PARAMS
-    T_arr = np.asarray(T_des, dtype=float)
-    cmd_out = np.zeros_like(T_arr, dtype=float)
-
-    for i, f_val in enumerate(T_arr.flat):
-        if abs(f_val) < 0.15:
-            cmd_out.flat[i] = 0.0
-        elif f_val > 0.0:
-            f_c = float(np.clip(f_val, 0.05, p['maxForceFwd'] - 1e-3))
-            ratio = (p['K_pos'] - p['A_pos']) / (f_c - p['A_pos'])
-            inner = max(1e-9, (ratio ** p['v_pos']) - p['C_pos'])
-            c = p['M_pos'] - math.log(inner) / p['B_pos']
-            cmd_out.flat[i] = float(np.clip(c, p['deadzone'], 1.0))
-        else:
-            f_c = float(np.clip(f_val, p['maxForceRev'] + 1e-3, -0.05))
-            ratio = (p['K_neg'] - p['A_neg']) / (f_c - p['A_neg'])
-            inner = max(1e-9, (ratio ** p['v_neg']) - p['C_neg'])
-            c = p['M_neg'] - math.log(inner) / p['B_neg']
-            cmd_out.flat[i] = float(np.clip(c, -1.0, -p['deadzone']))
-
-    return cmd_out
+def thrust_to_cmd(T_des: np.ndarray) -> np.ndarray:
+    """Inverse of the thrust model f = k+- mu|mu|: Newtons -> cmd in [-1, 1]."""
+    T = np.asarray(T_des, dtype=float)
+    return np.clip(np.where(T >= 0.0, np.sqrt(np.maximum(T, 0.0) / K_POS), -np.sqrt(np.maximum(-T, 0.0) / K_NEG)), -1.0, 1.0)
 
 
 def allocate_priority_xy(tau_u: float, tau_v: float, tau_r: float) -> np.ndarray:
@@ -533,9 +504,9 @@ class InverseDynamicsControllerNode(Node):
         tau_r = m["m33"] * ar_body + (m["Nr"] + m["Nrr"] * abs(deta_d[2])) * float(deta_d[2])
         tau_r = float(np.clip(tau_r, -self.max_tau_r, self.max_tau_r))
 
-        # 4. Position-Prioritized & Symmetric Thruster Allocation -> Richards Inverse
+        # 4. Position-Prioritized & Symmetric Thruster Allocation -> inverse of the thrust model
         f_motors = allocate_priority_xy(tau_u, tau_v, tau_r)
-        cmd_raw = thrust_to_cmd_richards(f_motors)
+        cmd_raw = thrust_to_cmd(f_motors)
         self.cmd_filtered = 0.65 * self.cmd_filtered + 0.35 * cmd_raw
         u_FR, u_FL, u_BR, u_BL = (
             float(self.cmd_filtered[0]),

@@ -37,8 +37,8 @@ cd ~/ros2_ws && colcon build --packages-select pladypos && source install/setup.
 
 ## Dynamic model and example controller
 
-The 3-DOF Fossen model (9 parameters) is in `config/model_params.json` and the thrust curve of the thrusters (normalized
-command → Newtons) in `config/thrusters_config.json`. `control_example.py` is an inverse-dynamics trajectory-tracking
+The 3-DOF Fossen model (9 parameters, identified in `model_identification/`) is in `config/model_params.json` and the
+thrust model of the thrusters, f = k+ mu|mu| (mu >= 0), k- mu|mu| (mu < 0), in `config/thrusters_config.json`. `control_example.py` is an inverse-dynamics trajectory-tracking
 controller included as an example of how to use the model, the thruster allocation and the PWM interface.
 
 ---

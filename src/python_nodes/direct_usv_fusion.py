@@ -10,7 +10,7 @@ Architecture:
 1. Prediction (30 Hz + on every measurement with exact dt):
    - Propagates pose and body velocities using the identified 9-parameter 3-DOF Fossen model
      (M * nu_dot + C(nu)*nu + D(nu)*nu = tau) driven by the real thruster commands (/usv5/pwm_out)
-     mapped through the asymmetric Richards thrust curve and FRD allocation matrix B.
+     mapped through the thrust model f = k+- mu|mu| and the FRD allocation matrix B.
    - Smoothly bridges ~200-300 ms overhead camera hiccups without freezing or velocity spikes.
    - Halts velocity propagation if visual odometry is lost for > visual_timeout_sec (no unbounded drift).
 2. Measurement Updates:
@@ -24,6 +24,7 @@ Architecture:
 
 import json
 import math
+from collections import deque
 from pathlib import Path
 
 import numpy as np
@@ -37,22 +38,16 @@ from geometry_msgs.msg import PoseStamped, TransformStamped
 from tf2_ros import TransformBroadcaster
 
 
-# Default stage-2 identified 9-parameter Fossen model (pladypos/config/model_params.json)
+# Identified 3-DOF Fossen model (pladypos/config/model_params.json, model_identification/)
 DEFAULT_MODEL = {
-    'm11': 28.944808, 'm22': 38.524132, 'm33': 1.759612,
-    'Xu': 33.579519,  'Xuu': 0.855104,
-    'Yv': 20.406021,  'Yvv': 15.347214,
-    'Nr': 2.930326,   'Nrr': 0.348654,
+    'm11': 22.0686, 'm22': 21.8039, 'm33': 0.713,
+    'Xu': 1.5484, 'Xuu': 33.6047,
+    'Yv': 2.4308, 'Yvv': 32.3963,
+    'Nr': 0.1545, 'Nrr': 1.3448,
 }
 
-# Asymmetric Richards thrust curve (pladypos/config/thrusters_config.json)
-DEFAULT_RICHARDS = {
-    'A_pos': 1e-06,     'K_pos': 500.0,   'B_pos': 2.069822, 'v_pos': 0.100673, 'C_pos': 1.383623, 'M_pos': 1e-05,
-    'maxForceFwd': 8.349216,
-    'A_neg': -8.000065, 'K_neg': -1e-05,  'B_neg': 3.501379, 'v_neg': 0.911514, 'C_neg': 0.961836, 'M_neg': -1.0,
-    'maxForceRev': -4.180447,
-    'deadzone': 0.01,
-}
+# Thrust of each thruster f = k_pos mu|mu| (mu >= 0), k_neg mu|mu| (mu < 0) (pladypos/config/thrusters_config.json)
+DEFAULT_THRUST = {'k_pos': 8.4925, 'k_neg': 4.2175}
 
 # FRD thruster geometry: RF, LF, RB, LB (Arduino channels 1..4)
 DEFAULT_THR_FRD = [
@@ -95,7 +90,7 @@ def euler_to_quat(roll, pitch, yaw):
 
 def _load_vehicle_model():
     model = dict(DEFAULT_MODEL)
-    richards = dict(DEFAULT_RICHARDS)
+    thrust = dict(DEFAULT_THRUST)
     B = np.array([
         [math.cos(math.radians(a)), math.sin(math.radians(a)),
          x * math.sin(math.radians(a)) - y * math.cos(math.radians(a))]
@@ -121,9 +116,9 @@ def _load_vehicle_model():
             try:
                 tdata = json.load(open(tp, 'r', encoding='utf-8'))
                 if 'thruster_curve' in tdata:
-                    for k, v in tdata['thruster_curve'].items():
-                        if isinstance(v, (int, float)):
-                            richards[k] = float(v)
+                    for k in thrust:
+                        if k in tdata['thruster_curve']:
+                            thrust[k] = float(tdata['thruster_curve'][k])
                 if 'thrusters' in tdata:
                     thrs = sorted(tdata['thrusters'], key=lambda item: item['index'])
                     B = np.column_stack([
@@ -135,31 +130,21 @@ def _load_vehicle_model():
                 break
             except Exception:
                 pass
-    return model, richards, B
+    return model, thrust, B
 
 
-def _richards_thrust(mu: float, r: dict) -> float:
-    dz = r['deadzone']
-    if mu > dz:
-        val = r['A_pos'] + (r['K_pos'] - r['A_pos']) / (
-            r['C_pos'] + math.exp(-r['B_pos'] * (mu - r['M_pos']))
-        ) ** (1.0 / r['v_pos'])
-        return min(r['maxForceFwd'], max(0.0, val))
-    if mu < -dz:
-        val = r['A_neg'] + (r['K_neg'] - r['A_neg']) / (
-            r['C_neg'] + math.exp(-r['B_neg'] * (mu - r['M_neg']))
-        ) ** (1.0 / r['v_neg'])
-        return max(r['maxForceRev'], min(0.0, val))
-    return 0.0
+def _thrust(mu: float, k: dict) -> float:
+    mu = min(1.0, max(-1.0, mu))
+    return (k['k_pos'] if mu >= 0.0 else k['k_neg']) * mu * abs(mu)
 
 
 class FossenEKF:
     """7-state NED/FRD Extended Kalman Filter: x = [x, y, psi, u, v, r, b_r] (includes online gyro yaw-rate bias)."""
 
-    def __init__(self, model: dict, B: np.ndarray, richards: dict):
+    def __init__(self, model: dict, B: np.ndarray, thrust: dict):
         self.p = model
         self.B = B
-        self.richards = richards
+        self.thrust = thrust
         self.x = np.zeros(7, dtype=float)
         self.P = np.diag([0.5, 0.5, 0.5, 0.2, 0.2, 0.2, 0.05])
 
@@ -186,7 +171,7 @@ class FossenEKF:
         self.P = np.diag([0.02, 0.02, 0.02, 0.10, 0.10, 0.10, 0.02])
 
     def tau_from_mu(self, mu) -> np.ndarray:
-        f = np.array([_richards_thrust(float(np.clip(m, -1.0, 1.0)), self.richards) for m in mu], dtype=float)
+        f = np.array([_thrust(float(m), self.thrust) for m in mu], dtype=float)
         return self.B @ f
 
     def predict(self, dt: float, tau: np.ndarray):
@@ -298,24 +283,25 @@ class DirectUsvFusion(Node):
         self.declare_parameter('imu_timeout_sec', 0.5)
         self.declare_parameter('pwm_timeout_sec', 0.5)
         self.declare_parameter('visual_timeout_sec', 1.5)
-        # Filter tuning. Heading: the integrated gyro matches the camera heading within 0.004-0.014 rad over a whole
-        # run once its bias is removed, so psi follows the gyro and the camera only corrects it (q_psi small, r_cam_psi
-        # larger): heading noise ~0.40 of the raw camera noise instead of 0.64. Position: mild smoothing (noise 0.76
-        # instead of 0.84 of the camera, observer 1.24 Hz). q_vel is NOT lowered: a model-weighted velocity
-        # (q_vel 0.004) lags 45 deg at 0.4 Hz instead of 25 deg and the vehicle oscillated at 0.4 Hz (T1, Dec 2026).
-        # Tuning of the first T1 run: q_pos 0.002, q_psi 0.002, q_vel 0.12, q_bias 0.005, r_cam_pos 0.015,
-        # r_cam_psi 0.025.
+        # Filter tuning from the identification and validation bags (Dec 2026, docs in
+        # experimental_tools/docs/state_estimation_and_control.md): measured camera white noise 2 mm / 0.005-0.008 rad
+        # (r_cam_* larger: tilt and tag errors are correlated), gyro noise 0.002-0.007 rad/s, gyro bias random walk
+        # 2-3e-5 (rad/s)^2/s, model acceleration error PSD ~1e-3 (u, v) and 0.04 (r).
         self.declare_parameter('q_pos', 0.0005)
         self.declare_parameter('q_psi', 0.0001)
-        self.declare_parameter('q_vel', 0.12)
-        self.declare_parameter('q_bias', 0.0005)
-        self.declare_parameter('r_cam_pos', 0.020)
-        self.declare_parameter('r_cam_psi', 0.030)
-        # Scale of the identified damping (u, v, r). The model was identified at full thrust only; in T1 (Dec 2026)
-        # the controller's integral term cancelled 69-83 % of the damping feedforward in every axis and run: at low
-        # commands the vehicle needs 20-30 % of that damping. With the full damping the filter predicts too little
-        # velocity and the camera keeps pulling the estimate forward (the vehicle ran ~4 cm ahead). [1, 1, 1] = model.
-        self.declare_parameter('damping_scale', [0.30, 0.30, 0.25])
+        self.declare_parameter('q_vel', 0.002)
+        self.declare_parameter('q_r', 0.04)
+        self.declare_parameter('q_bias', 0.00003)
+        self.declare_parameter('r_cam_pos', 0.010)
+        self.declare_parameter('r_cam_psi', 0.010)
+        self.declare_parameter('r_gyro', 0.007)
+        # Camera delay: the tag pose is ~0.09 s old when it arrives (image stamp, same clock as this node). The
+        # innovation is taken against the estimate at the image time (state history) and applied now. The delay is
+        # measured per frame from the stamp; camera_delay_sec is used if the stamp is invalid. Assuming a delay
+        # larger than the real one destabilizes the filter (offline replay: diverges at +0.08 s), smaller is safe.
+        self.declare_parameter('camera_delay_comp', True)
+        self.declare_parameter('camera_delay_sec', 0.09)
+        self.declare_parameter('camera_delay_max', 0.30)
 
         self.visual_odom_topic = self.get_parameter('visual_odom_topic').value
         self.imu_topic = self.get_parameter('imu_topic').value
@@ -327,16 +313,16 @@ class DirectUsvFusion(Node):
         self.pwm_timeout_sec = float(self.get_parameter('pwm_timeout_sec').value)
         self.visual_timeout_sec = float(self.get_parameter('visual_timeout_sec').value)
 
-        model, richards, B = _load_vehicle_model()
-        ds = [float(s) for s in self.get_parameter('damping_scale').value]
-        model = dict(model)
-        for keys, s in ((('Xu', 'Xuu'), ds[0]), (('Yv', 'Yvv'), ds[1]), (('Nr', 'Nrr'), ds[2])):
-            for k in keys:
-                model[k] *= s
-        self.ekf = FossenEKF(model, B, richards)
+        model, thrust, B = _load_vehicle_model()
+        self.ekf = FossenEKF(model, B, thrust)
         gp = lambda n: float(self.get_parameter(n).value)
-        self.ekf.Q = np.diag([gp('q_pos'), gp('q_pos'), gp('q_psi'), gp('q_vel'), gp('q_vel'), 0.25, gp('q_bias')])
+        self.ekf.Q = np.diag([gp('q_pos'), gp('q_pos'), gp('q_psi'), gp('q_vel'), gp('q_vel'), gp('q_r'), gp('q_bias')])
         self.ekf.R_cam = np.diag([gp('r_cam_pos') ** 2, gp('r_cam_pos') ** 2, gp('r_cam_psi') ** 2])
+        self.ekf.R_imu_r = gp('r_gyro') ** 2
+        self.delay_comp = bool(self.get_parameter('camera_delay_comp').value)
+        self.delay_default = gp('camera_delay_sec')
+        self.delay_max = gp('camera_delay_max')
+        self.hist = deque(maxlen=200)                    # (time, x, y, psi) after every predict/update, ~1 s
 
         self.odom_pub = self.create_publisher(Odometry, self.odom_topic, 10)
         # raw AprilTag pose (NED x, y, yaw; header = stamp of /usv5/visual_odom) for the model identification:
@@ -364,7 +350,8 @@ class DirectUsvFusion(Node):
         self.get_logger().info(
             "Fossen Model-Based 7-State EKF Fusion ready on server (NED/FRD, camera + IMU + /usv5/pwm_out); "
             f"q_pos {gp('q_pos'):g} q_psi {gp('q_psi'):g} q_vel {gp('q_vel'):g} q_bias {gp('q_bias'):g} "
-            f"r_cam_pos {gp('r_cam_pos'):g} r_cam_psi {gp('r_cam_psi'):g} damping_scale {ds}"
+            f"r_cam_pos {gp('r_cam_pos'):g} r_cam_psi {gp('r_cam_psi'):g} r_gyro {gp('r_gyro'):g} q_r {gp('q_r'):g} "
+            f"camera delay compensation {self.delay_comp} (default {self.delay_default:g} s)"
         )
 
     def _now_sec(self) -> float:
@@ -389,6 +376,7 @@ class DirectUsvFusion(Node):
         if dt > 1e-4:
             self.ekf.predict(dt, self._active_tau(now_sec))
             self.last_predict_time = now_sec
+            self.hist.append((now_sec, self.ekf.x[0], self.ekf.x[1], self.ekf.x[2]))
 
     def pwm_cb(self, msg: Float32MultiArray):
         if len(msg.data) >= 4:
@@ -450,7 +438,22 @@ class DirectUsvFusion(Node):
         else:
             reinit_ok = (self.last_vis_time is not None) and ((now_sec - self.last_vis_time) > self.visual_timeout_sec)
             self._predict_to(now_sec)
-            self.ekf.update_camera(raw_x, raw_y, cam_yaw, reinit_ok=reinit_ok)
+            zx, zy, zpsi = raw_x, raw_y, cam_yaw
+            if self.delay_comp and self.hist:
+                # innovation against the estimate at the image time, applied to the current state
+                stamp = msg.header.stamp.sec + 1e-9 * msg.header.stamp.nanosec
+                lag = now_sec - stamp
+                if not (0.0 <= lag <= self.delay_max):
+                    lag = self.delay_default
+                tp = now_sec - lag
+                past = next((h for h in reversed(self.hist) if h[0] <= tp), self.hist[0])
+                zx = self.ekf.x[0] + (raw_x - past[1])
+                zy = self.ekf.x[1] + (raw_y - past[2])
+                zpsi = self.ekf.x[2] + normalize_angle(cam_yaw - past[3])
+            self.ekf.update_camera(zx, zy, zpsi, reinit_ok=reinit_ok)
+            if reinit_ok:
+                self.hist.clear()
+            self.hist.append((now_sec, self.ekf.x[0], self.ekf.x[1], self.ekf.x[2]))
 
         self.last_vis_time = now_sec
         self._publish_fused_state(now_sec)
