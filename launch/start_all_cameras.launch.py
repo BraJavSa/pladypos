@@ -67,6 +67,12 @@ def generate_launch_description():
             },
             'AcquisitionControl': {
                 'AcquisitionMode': 'Continuous'
+            },
+            'AnalogControl': {
+                'GainAuto': 'Off',
+                'Gain': {
+                    'All': 10.0
+                }
             }
         }]
     )

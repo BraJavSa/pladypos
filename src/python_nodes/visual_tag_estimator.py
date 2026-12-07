@@ -423,6 +423,7 @@ class VisualTagEstimatorNode(Node):
         self._frame_lock = threading.Lock()
         self._latest_raw = None
         self._latest_enc = "mono8"
+        self._latest_stamp = None
         self._new_ros_frame = threading.Event()
 
         self._reader = None
@@ -468,6 +469,7 @@ class VisualTagEstimatorNode(Node):
             with self._frame_lock:
                 self._latest_raw = arr
                 self._latest_enc = msg.encoding
+                self._latest_stamp = msg.header.stamp
             self._new_ros_frame.set()
         except Exception:
             pass
@@ -493,11 +495,13 @@ class VisualTagEstimatorNode(Node):
                 with self._frame_lock:
                     raw_img = self._latest_raw
                     enc = self._latest_enc
+                    img_stamp = self._latest_stamp
                 if raw_img is None:
                     continue
             else:
                 raw_img = self._reader.wait_new_frame(timeout=0.5)
                 enc = "mono8"
+                img_stamp = None
                 if raw_img is None:
                     continue
 
@@ -563,7 +567,7 @@ class VisualTagEstimatorNode(Node):
             vz = 0.0
             self._last_detection_time = now_sec
 
-            self._publish_data(x_filt, y_filt, z, qw, qx, qy, qz, vx, vy, vz)
+            self._publish_data(x_filt, y_filt, z, qw, qx, qy, qz, vx, vy, vz, img_stamp)
 
     def _publish_tf(self, stamp, x: float, y: float, z: float, qw: float, qx: float, qy: float, qz: float):
         if not self.publish_tf:
@@ -583,8 +587,10 @@ class VisualTagEstimatorNode(Node):
 
         self._tf_br.sendTransform(t_usv)
 
-    def _publish_data(self, x: float, y: float, z: float, qw: float, qx: float, qy: float, qz: float, vx: float, vy: float, vz: float):
-        stamp = self.get_clock().now().to_msg()
+    def _publish_data(self, x: float, y: float, z: float, qw: float, qx: float, qy: float, qz: float, vx: float, vy: float, vz: float,
+                      img_stamp=None):
+        # header stamp = instant of the image (camera driver stamp), so the fusion can compensate the detection delay
+        stamp = img_stamp if img_stamp is not None and img_stamp.sec > 0 else self.get_clock().now().to_msg()
 
         odom_msg = Odometry()
         odom_msg.header.stamp = stamp
