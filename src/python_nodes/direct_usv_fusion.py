@@ -4,12 +4,14 @@ direct_usv_fusion.py
 Model-based Extended Kalman Filter for PlaDyPos on the server (rawfie): model and gyro predict, camera corrects.
 
 Convention: NED inertial frame (+x North, +y East, +z Down) / FRD body frame (+x Forward, +y Right, +z Down).
-State vector: x = [x, y, psi, u, v, r, b_r, d_u, d_v, d_r]^T
-  b_r: gyro bias; d: body-frame acceleration absorbing model mismatch and external forces (random walk).
+State vector: x = [x, y, psi, u, v, r, b_r, d_u, d_v, d_r, b_ax, b_ay]^T
+  b_r, b_a: gyro and accelerometer biases; d: body-frame acceleration absorbing model mismatch and external forces (random walk).
 
 1. Prediction (30 Hz and on every measurement): identified 3-DOF Fossen model driven by the thrust of /usv5/pwm_out
    (asymmetric Richards curve, allocation matrix B) plus d. Stops if the camera is lost for > visual_timeout_sec.
-2. Gyro (/usv5/imu/data): r + b_r at its full rate; the IMU orientation gives roll/pitch only (visualization).
+2. IMU (/usv5/imu/data) at its full rate: gyro r + b_r. Optional (use_accel, off): accelerometer
+   (u_dot - r v, v_dot + r u) + b_a against the model accelerations + d; it needs gravity compensation first.
+   The IMU orientation gives roll/pitch only (visualization).
 3. Camera (/usv5/visual_odom, AprilTag): x, y, psi with Joseph-form update and a jump gate. The pose is fused at the
    instant of the image (header stamp, or arrival time - camera_delay): the filter rewinds to that instant and
    replays the gyro and thrust inputs received since then, so the camera latency does not lag the estimate.
@@ -148,7 +150,7 @@ def _richards_thrust(mu: float, r: dict) -> float:
 
 
 class FossenEKF:
-    """10-state NED/FRD EKF: x = [x, y, psi, u, v, r, b_r, d_u, d_v, d_r].
+    """12-state NED/FRD EKF: x = [x, y, psi, u, v, r, b_r, d_u, d_v, d_r, b_ax, b_ay].
 
     The identified Fossen model, driven by the thrust of the commanded PWM, predicts the motion; d = (d_u, d_v, d_r)
     is a slowly varying body-frame acceleration that absorbs the model mismatch and the external forces (current,
@@ -156,29 +158,34 @@ class FossenEKF:
     r + b_r and the camera corrects the pose. Without d, a model that predicts a slower vehicle than the real one gives
     a velocity estimate that is systematically too low, and a sliding mode controller that drives s = nu - nu_d to
     zero with that velocity keeps a steady position error b / lambda.
+    The accelerometer measures the real acceleration (u_dot - r v, v_dot + r u) + b_a, so d follows the real thrust
+    (gain errors, dead zone) within a fraction of a second; b_a (mounting tilt, bias) is separated from d by the camera.
     """
 
-    NX = 10
+    NX = 12
 
     def __init__(self, model: dict, B: np.ndarray, richards: dict):
         self.p = model
         self.B = B
         self.richards = richards
         self.x = np.zeros(self.NX, dtype=float)
-        self.P = np.diag([0.5, 0.5, 0.5, 0.2, 0.2, 0.2, 0.05, 0.05, 0.05, 0.2])
+        self.P = np.diag([0.5, 0.5, 0.5, 0.2, 0.2, 0.2, 0.05, 0.05, 0.05, 0.2, 0.04, 0.04])
 
-        # Process noise PSD (continuous-time, multiplied by dt in predict). The pose follows the kinematics, the
-        # velocities follow the model (small noise), the disturbances d are random walks that adapt within a few
-        # seconds, and the gyro bias b_r drifts slowly.
+        # Process noise PSD (continuous-time, multiplied by dt in predict). The velocities follow the model (q_vel)
+        # and the camera corrects them (position-velocity observer at ~0.75 Hz, damping 0.8); d adapts in a few
+        # seconds (q_dist). Both can be changed with the ROS parameters q_vel and q_dist (set_trust).
         self.Q = np.diag([1e-4, 1e-4, 1e-4,           # x, y, psi
                           0.004, 0.004, 0.02,          # u, v, r
                           2e-4,                        # b_r
-                          0.004, 0.004, 0.04])         # d_u, d_v, d_r
+                          0.004, 0.004, 0.04,          # d_u, d_v, d_r
+                          2e-5, 2e-5])                 # b_ax, b_ay
         self.d_max = np.array([0.6, 0.6, 1.5])         # |d| bound [m/s^2, m/s^2, rad/s^2]
 
         # Measurement noise covariances
         self.R_cam = np.diag([0.010 ** 2, 0.010 ** 2, 0.020 ** 2])   # AprilTag [x, y, psi]
         self.R_imu_r = 0.01 ** 2                                      # gyro r + b_r
+        self.R_acc = np.diag([0.25 ** 2, 0.25 ** 2])                  # accelerometer (hull vibration)
+        self.tau = np.zeros(3, dtype=float)                           # thrust of the last prediction
 
         self.H_cam = np.zeros((3, self.NX), dtype=float)
         self.H_cam[0, 0] = 1.0
@@ -189,12 +196,20 @@ class FossenEKF:
         self.H_r[6] = 1.0
         self.I = np.eye(self.NX, dtype=float)
 
+    def set_trust(self, q_vel: float, q_dist: float):
+        """Process noise of (u, v) and (d_u, d_v): larger q_vel = velocity follows the camera more than the model;
+        larger q_dist = faster adaptation of the model bias d."""
+        self.Q[3, 3] = self.Q[4, 4] = q_vel
+        self.Q[7, 7] = self.Q[8, 8] = q_dist
+        self.Q[9, 9] = 10.0 * q_dist
+
     def reset_pose(self, x: float, y: float, psi: float):
-        b_r = self.x[6]                                   # keep the gyro bias learnt so far
+        b_r, b_a = self.x[6], self.x[10:12].copy()       # keep the sensor biases learnt so far
         self.x[:] = 0.0
         self.x[:3] = [x, y, normalize_angle(psi)]
         self.x[6] = b_r
-        self.P = np.diag([0.02, 0.02, 0.02, 0.10, 0.10, 0.10, 0.02, 0.05, 0.05, 0.2])
+        self.x[10:12] = b_a
+        self.P = np.diag([0.02, 0.02, 0.02, 0.10, 0.10, 0.10, 0.02, 0.05, 0.05, 0.2, 0.01, 0.01])
 
     def copy_state(self):
         return self.x.copy(), self.P.copy()
@@ -216,13 +231,14 @@ class FossenEKF:
             dt -= h
 
     def _predict_step(self, dt: float, tau: np.ndarray):
+        self.tau = np.asarray(tau, dtype=float)
         p = self.p
         m1, m2, m3 = p['m11'], p['m22'], p['m33']
         xu, xuu = p['Xu'], p['Xuu']
         yv, yvv = p['Yv'], p['Yvv']
         nr, nrr = p['Nr'], p['Nrr']
 
-        _, _, psi, u, v, r, _, d_u, d_v, d_r = self.x
+        _, _, psi, u, v, r, _, d_u, d_v, d_r = self.x[:10]
         c, s = math.cos(psi), math.sin(psi)
 
         du = (tau[0] + m2 * v * r - (xu + xuu * abs(u)) * u) / m1 + d_u
@@ -272,6 +288,41 @@ class FossenEKF:
         self.x[2] = normalize_angle(self.x[2])
         self.x[6] = float(np.clip(self.x[6], -0.5, 0.5))
         self.x[7:10] = np.clip(self.x[7:10], -self.d_max, self.d_max)
+        self.x[10:12] = np.clip(self.x[10:12], -0.6, 0.6)
+
+    def update_accel(self, ax: float, ay: float, tau=None):
+        """Accelerometer (body x, y, FRD): z = (u_dot - r v, v_dot + r u) + b_a, u_dot and v_dot from the model + d."""
+        p = self.p
+        m1, m2 = p['m11'], p['m22']
+        xu, xuu, yv, yvv = p['Xu'], p['Xuu'], p['Yv'], p['Yvv']
+        tau = self.tau if tau is None else tau
+        u, v, r = self.x[3:6]
+        d_u, d_v = self.x[7:9]
+        b_ax, b_ay = self.x[10:12]
+        du = (tau[0] + m2 * v * r - (xu + xuu * abs(u)) * u) / m1 + d_u
+        dv = (tau[1] - m1 * u * r - (yv + yvv * abs(v)) * v) / m2 + d_v
+        h = np.array([du - r * v + b_ax, dv + r * u + b_ay])
+        H = np.zeros((2, self.NX), dtype=float)
+        H[0, 3] = -(xu + 2.0 * xuu * abs(u)) / m1
+        H[0, 4] = (m2 / m1 - 1.0) * r
+        H[0, 5] = (m2 / m1 - 1.0) * v
+        H[0, 7] = 1.0
+        H[0, 10] = 1.0
+        H[1, 3] = (1.0 - m1 / m2) * r
+        H[1, 4] = -(yv + 2.0 * yvv * abs(v)) / m2
+        H[1, 5] = (1.0 - m1 / m2) * u
+        H[1, 8] = 1.0
+        H[1, 11] = 1.0
+        innov = np.array([ax, ay], dtype=float) - h
+        S = H @ self.P @ H.T + self.R_acc
+        if float(innov @ np.linalg.solve(S, innov)) > 25.0:      # 5-sigma gate (impacts, contact with the wall)
+            return
+        K = self.P @ H.T @ np.linalg.inv(S)
+        self.x = self.x + K @ innov
+        self._clip()
+        IKH = self.I - K @ H
+        self.P = IKH @ self.P @ IKH.T + K @ self.R_acc @ K.T
+        self.P = 0.5 * (self.P + self.P.T)
 
     def update_imu_r(self, r_meas: float):
         y_innov = float(r_meas) - (self.x[5] + self.x[6])
@@ -337,8 +388,10 @@ class DelayedFusion:
         self.t = t
 
     def _apply(self, kind, data):
-        if kind == 'imu':
-            self.ekf.update_imu_r(data)
+        if kind == 'imu':                  # (gyro z, accel x, accel y) or (gyro z, None, None)
+            self.ekf.update_imu_r(data[0])
+            if data[1] is not None:
+                self.ekf.update_accel(data[1], data[2], self.tau)
         elif kind == 'tau':
             self.tau = np.asarray(data, dtype=float).copy()
         elif kind == 'cam':
@@ -401,6 +454,15 @@ class DirectUsvFusion(Node):
         self.declare_parameter('use_camera_stamp', True)
         self.declare_parameter('camera_delay', 0.08)
         self.declare_parameter('max_camera_delay', 0.6)
+        # accelerometer x, y of /usv5/imu/data (imu_link aligned with the FRD body axes) fused with the model.
+        # Off: in T1 the hull pitch and roll put 3-6 times more gravity than real acceleration into ax, ay near 0.4 Hz;
+        # it needs gravity compensation with a reliable roll/pitch before it can be used.
+        self.declare_parameter('use_accel', False)
+        # trust in the model: process noise of the velocities and of the model bias d (see FossenEKF.set_trust).
+        # 0.004 / 0.004: smooth velocity, model bias removed in a few s. 0.03 / 0.0003: velocity follows the camera
+        # more (observer ~1.1 Hz, like the filter before Dec 2026), d only removes slow biases.
+        self.declare_parameter('q_vel', 0.004)
+        self.declare_parameter('q_dist', 0.004)
 
         self.visual_odom_topic = self.get_parameter('visual_odom_topic').value
         self.imu_topic = self.get_parameter('imu_topic').value
@@ -414,9 +476,11 @@ class DirectUsvFusion(Node):
         self.use_camera_stamp = bool(self.get_parameter('use_camera_stamp').value)
         self.camera_delay = float(self.get_parameter('camera_delay').value)
         self.max_camera_delay = float(self.get_parameter('max_camera_delay').value)
+        self.use_accel = bool(self.get_parameter('use_accel').value)
 
         model, richards, B = _load_vehicle_model()
         self.ekf = FossenEKF(model, B, richards)
+        self.ekf.set_trust(float(self.get_parameter('q_vel').value), float(self.get_parameter('q_dist').value))
         self.fusion = DelayedFusion(self.ekf, horizon=max(1.0, self.max_camera_delay + 0.4))
 
         self.odom_pub = self.create_publisher(Odometry, self.odom_topic, 10)
@@ -441,7 +505,8 @@ class DirectUsvFusion(Node):
         self.create_timer(10.0, self.report)
         self.get_logger().info(
             "Fossen EKF (pose, velocity, gyro bias, model disturbance) with delayed camera fusion ready "
-            "(NED/FRD, camera + IMU + /usv5/pwm_out)."
+            f"(NED/FRD, camera + IMU + /usv5/pwm_out); q_vel {self.ekf.Q[3, 3]:g}, q_dist {self.ekf.Q[7, 7]:g}, "
+            f"accelerometer {'on' if self.use_accel else 'off'}."
         )
 
     def _now_sec(self) -> float:
@@ -482,7 +547,12 @@ class DirectUsvFusion(Node):
         # the IMU runs on the vehicle with its own clock: its arrival time is used (Zenoh latency of a few ms)
         if self.has_visual and not self._camera_lost(now_sec):
             self._advance(now_sec)
-            self.fusion.add(now_sec, 'imu', float(msg.angular_velocity.z))
+            acc = msg.linear_acceleration
+            if self.use_accel:
+                data = (float(msg.angular_velocity.z), float(acc.x), float(acc.y))
+            else:
+                data = (float(msg.angular_velocity.z), None, None)
+            self.fusion.add(now_sec, 'imu', data)
 
     def visual_cb(self, msg: Odometry):
         ori = msg.orientation if hasattr(msg, 'orientation') else msg.pose.pose.orientation
@@ -548,7 +618,8 @@ class DirectUsvFusion(Node):
             b = self.ekf.x
             self.get_logger().info(
                 f'camera: {len(d) / 10.0:.1f} Hz, delay {1000 * np.median(d):.0f} ms (max {1000 * d.max():.0f}) | '
-                f'gyro bias {b[6]:+.4f} rad/s | d = ({b[7]:+.3f}, {b[8]:+.3f}, {b[9]:+.3f})'
+                f'gyro bias {b[6]:+.4f} rad/s | d = ({b[7]:+.3f}, {b[8]:+.3f}, {b[9]:+.3f}) | '
+                f'accel bias ({b[10]:+.3f}, {b[11]:+.3f})'
             )
 
     def _publish_fused_state(self, now_sec: float):
