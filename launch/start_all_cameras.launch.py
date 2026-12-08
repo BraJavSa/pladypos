@@ -71,7 +71,7 @@ def generate_launch_description():
             'AnalogControl': {
                 'GainAuto': 'Off',
                 'Gain': {
-                    'All': 10.0
+                    'All': 4.0
                 }
             }
         }]

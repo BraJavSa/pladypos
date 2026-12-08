@@ -193,6 +193,24 @@ def extract_gray_patch(raw_img: np.ndarray, encoding: str, roi_box=None):
     return gray_patch, offset_x, offset_y
 
 
+def build_highlight_lut(knee: int = 170, cap: int = 225) -> np.ndarray:
+    """Identity for x <= knee (keeps normal brightness unchanged), smooth soft-knee compression for glare x > knee."""
+    x = np.arange(256, dtype=np.float64)
+    span = max(1.0, float(cap - knee))
+    y = np.where(x <= knee, x, knee + span * (1.0 - np.exp(-(x - knee) / span)))
+    return np.clip(np.round(y), 0, 255).astype(np.uint8)
+
+
+_HIGHLIGHT_LUT = build_highlight_lut(knee=170, cap=225)
+_CLAHE = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+
+
+def suppress_glare(gray_patch: np.ndarray) -> np.ndarray:
+    """Compresses specular water reflections (highlights) and restores local contrast for AprilTag detection."""
+    compressed = cv2.LUT(gray_patch, _HIGHLIGHT_LUT)
+    return _CLAHE.apply(compressed)
+
+
 def detect_tag_in_patch(detector_info, img_patch: np.ndarray, target_id: int, offset_x: int = 0, offset_y: int = 0):
     backend, det = detector_info
     if backend == "pupil":
@@ -394,6 +412,7 @@ class VisualTagEstimatorNode(Node):
         self.declare_parameter("window_size", 2)
         self.declare_parameter("ab_alpha", 0.75)
         self.declare_parameter("ab_beta", 0.35)
+        self.declare_parameter("glare_mode", "fallback")  # "fallback" | "always" | "off"
 
         self.use_ros_topic = bool(self.get_parameter("use_ros_topic").value)
         self.image_topic = self.get_parameter("image_topic").value
@@ -412,6 +431,7 @@ class VisualTagEstimatorNode(Node):
         self.window_size = int(self.get_parameter("window_size").value)
         self.ab_alpha = float(self.get_parameter("ab_alpha").value)
         self.ab_beta = float(self.get_parameter("ab_beta").value)
+        self.glare_mode = str(self.get_parameter("glare_mode").value).lower()
 
         self._pub_odom = self.create_publisher(Odometry, self.odom_topic, 10)
         self._pub_tag_detected = self.create_publisher(Bool, self.tag_detected_topic, 10)
@@ -518,14 +538,24 @@ class VisualTagEstimatorNode(Node):
                     cy + self._roi_half_size
                 )
                 patch, ox, oy = extract_gray_patch(raw_img, enc, roi_box=roi_box)
-                corners, center = detect_tag_in_patch(self._detector, patch, self.tag_id, ox, oy)
+                if self.glare_mode == "always":
+                    corners, center = detect_tag_in_patch(self._detector, suppress_glare(patch), self.tag_id, ox, oy)
+                else:
+                    corners, center = detect_tag_in_patch(self._detector, patch, self.tag_id, ox, oy)
+                    if corners is None and self.glare_mode == "fallback":
+                        corners, center = detect_tag_in_patch(self._detector, suppress_glare(patch), self.tag_id, ox, oy)
                 if corners is None:
                     self._roi_consecutive_misses += 1
 
             # 2. Fall back to full frame if ROI not active or missed
             if corners is None:
                 patch, ox, oy = extract_gray_patch(raw_img, enc, roi_box=None)
-                corners, center = detect_tag_in_patch(self._detector, patch, self.tag_id, ox, oy)
+                if self.glare_mode == "always":
+                    corners, center = detect_tag_in_patch(self._detector, suppress_glare(patch), self.tag_id, ox, oy)
+                else:
+                    corners, center = detect_tag_in_patch(self._detector, patch, self.tag_id, ox, oy)
+                    if corners is None and self.glare_mode == "fallback":
+                        corners, center = detect_tag_in_patch(self._detector, suppress_glare(patch), self.tag_id, ox, oy)
 
             if corners is None:
                 continue

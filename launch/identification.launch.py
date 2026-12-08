@@ -1,7 +1,7 @@
 """Model identification and validation experiments of PlaDyPos (open loop, in the pool).
 
-  ros2 launch pladypos identification.launch.py program:=identification     # ~10 min
-  ros2 launch pladypos identification.launch.py program:=validation         # ~4 min
+  ros2 launch pladypos identification.launch.py program:=identification     # ~7 min
+  ros2 launch pladypos identification.launch.py program:=validation         # ~3 min
   ros2 launch pladypos identification.launch.py program:=identification blocks:=surge,yaw   # only some blocks
 
 Blocks of 'identification': surge, sway, yaw, multisine, surge_high, sway_high, yaw_high, diagonal, turn.

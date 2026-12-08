@@ -14,8 +14,8 @@ Stages 1 and 2 use fixed k+ = 8.4925 N, k- = 4.2175 N; stage 3 identifies k+ and
 identified from two open-loop experiments in the pool. Run from the `pladypos` package root:
 
 ```bash
-ros2 launch pladypos identification.launch.py program:=identification   # ~10 min, in the pool
-ros2 launch pladypos identification.launch.py program:=validation       # ~4 min
+ros2 launch pladypos identification.launch.py program:=identification   # ~7 min, in the pool
+ros2 launch pladypos identification.launch.py program:=validation       # ~3 min
 # copy both output folders to model_identification/bags_v2/identification and bags_v2/validation, then
 python3 model_identification/identify.py --bags bags_v2                  # -> model.json, figures, estimation model
 python3 model_identification/identify.py --bags bags_v2 --thrust-ref 0.5 1.6   # with a bollard test (1.6 N at 0.5)
@@ -38,7 +38,7 @@ curve for the other), `surge_both` [1, 1, -1, -1], `sway_both` [-1, 1, -1, 1], `
 
 | segment | excitation, then coast-down with the thrusters off | identifies |
 |---|---|---|
-| surge x4 | staircases 0.15/0.30/0.50 and -0.20/-0.40/-0.70 with each pair, 4 s per level, along the arena diagonal | forward and reverse thrust, surge mass and damping; coast-down: damping without thrust |
+| surge x4 | staircases 0.15/0.30/0.50 and -0.20/-0.40/-0.70 with each pair, 3 s per level, along the arena diagonal | forward and reverse thrust, surge mass and damping; coast-down: damping without thrust |
 | sway x2 | 0.20/0.45, both signs | sway mass and damping |
 | yaw | 0.20, 0.45, 0, -0.20, -0.45 | yaw inertia and damping |
 | multisine | surge, sway and yaw at once on disjoint frequencies, 0.05-1.5 Hz, \|mu\| <= 0.9 (0.6 in the Dec 7 runs) | fast dynamics, coupling |

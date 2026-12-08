@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
 identification_experiment.py
-Open-loop experiments for the identification (program 'identification', ~9-10 min) and the validation (program
-'validation', ~3-4 min) of the 3-DOF model of PlaDyPos, thrust curves included, over the whole command range.
+Open-loop experiments for the identification (program 'identification', ~7 min) and the validation (program
+'validation', ~3 min) of the 3-DOF model of PlaDyPos, thrust curves included, over the whole command range.
 
 Why (Dec 2026): the first runs reached |mu| = 0.5 forward and 0.76 reverse and moved along one body axis at a time.
 The controllers saturate at |mu| = 1, the thrust is not mu|mu| (stage 3 of model_identification), and m11, m22 are
@@ -16,10 +16,10 @@ Design:
     surge_front [1, 1, 0, 0]   m > 0: +x with the forward curve f(+m); m < 0: -x with the reverse curve f(-m)
     surge_rear  [0, 0, 1, 1]   m > 0: -x with f(+m);                   m < 0: +x with f(-m)
     surge_both  [1, 1, -1, -1], sway_both [-1, 1, -1, 1], yaw_both [-1, 1, 1, -1]  (+x, +y, +r for m > 0)
-- Staircases (3 levels, 4 s each) along the arena diagonal, each followed by a coast-down with the thrusters at zero:
+- Staircases (3 levels, 3 s each) along the arena diagonal, each followed by a coast-down with the thrusters at zero:
   the levels give the thrust curve per direction and pair, the coast-down gives the damping alone (no thrust), which
   separates thrust from damping. Consecutive runs go back and forth and start where the previous one ended.
-- Yaw staircase with coast-downs, and a 60 s zero-mean multisine on the three axes at once on disjoint frequencies
+- Yaw staircase with coast-downs, and a 45 s zero-mean multisine on the three axes at once on disjoint frequencies
   (0.05-1.5 Hz, |mu| <= 0.9): inertia, thruster lag, dead-zone crossings, coupling.
 - High range (blocks surge_high, sway_high, yaw_high): staircases 0.60/0.80/1.00, 3 s per level, both pairs and
   both signs, each followed by a coast-down.
@@ -249,24 +249,24 @@ class IdentificationExperiment(Node):
                           desc=desc, hold=hold))
 
         if self.program == 'identification':
-            # surge staircases (4 s per level) along the diagonal + coast-down: forward and reverse curve of each pair.
+            # surge staircases (3 s per level) along the diagonal + coast-down: forward and reverse curve of each pair.
             # The full command (|mu| = 1) is covered by the six joystick experiments of model_identification/.
             fwd, rev = [0.15, 0.30, 0.50], [-0.20, -0.40, -0.70]
-            add('surge_front_fwd', 'surge', 'a', +1, ps, 12.0, stair(fwd, 4.0, 'surge_front'), 6.0,
+            add('surge_front_fwd', 'surge', 'a', +1, ps, 9.0, stair(fwd, 3.0, 'surge_front'), 4.0,
                 'front pair f(+m), m = 0.15/0.30/0.50')
-            add('surge_front_rev', 'surge', 'c', -1, ps, 12.0, stair(rev, 4.0, 'surge_front'), 6.0,
+            add('surge_front_rev', 'surge', 'c', -1, ps, 9.0, stair(rev, 3.0, 'surge_front'), 4.0,
                 'front pair f(-m), m = 0.20/0.40/0.70')
-            add('surge_rear_rev', 'surge', 'a', +1, ps, 12.0, stair(rev, 4.0, 'surge_rear'), 6.0,
+            add('surge_rear_rev', 'surge', 'a', +1, ps, 9.0, stair(rev, 3.0, 'surge_rear'), 4.0,
                 'rear pair f(-m), m = 0.20/0.40/0.70')
-            add('surge_rear_fwd', 'surge', 'c', -1, ps, 12.0, stair(fwd, 4.0, 'surge_rear'), 6.0,
+            add('surge_rear_fwd', 'surge', 'c', -1, ps, 9.0, stair(fwd, 3.0, 'surge_rear'), 4.0,
                 'rear pair f(+m), m = 0.15/0.30/0.50')
             # sway staircases (body y along the diagonal) + coast-down
-            add('sway_pos', 'sway', 'a', +1, ps - math.pi / 2.0, 8.0, stair([0.20, 0.45], 4.0, 'sway_both'), 6.0,
+            add('sway_pos', 'sway', 'a', +1, ps - math.pi / 2.0, 6.0, stair([0.20, 0.45], 3.0, 'sway_both'), 4.0,
                 'sway 0.20/0.45')
-            add('sway_neg', 'sway', 'c', -1, ps - math.pi / 2.0, 8.0, stair([-0.20, -0.45], 4.0, 'sway_both'), 6.0,
+            add('sway_neg', 'sway', 'c', -1, ps - math.pi / 2.0, 6.0, stair([-0.20, -0.45], 3.0, 'sway_both'), 4.0,
                 'sway -0.20/-0.45')
             # yaw: +0.20, +0.45, coast, -0.20, -0.45 (coast-down in between and at the end)
-            yl = [(4.0, 0.20), (4.0, 0.45), (5.0, 0.0), (4.0, -0.20), (4.0, -0.45)]
+            yl = [(3.0, 0.20), (3.0, 0.45), (4.0, 0.0), (3.0, -0.20), (3.0, -0.45)]
 
             def yaw_seq(t):
                 for d, m in yl:
@@ -274,32 +274,32 @@ class IdentificationExperiment(Node):
                         return [m * q for q in PT['yaw_both']]
                     t -= d
                 return [0.0] * 4
-            add('yaw_steps', 'yaw', 'center', 0, ps, sum(d for d, _ in yl), yaw_seq, 6.0, 'yaw 0.20/0.45/0/-0.20/-0.45')
+            add('yaw_steps', 'yaw', 'center', 0, ps, sum(d for d, _ in yl), yaw_seq, 4.0, 'yaw 0.20/0.45/0/-0.20/-0.45')
             # zero-mean multisine on the three axes at once, disjoint frequencies (0.05-1.5 Hz), |mu| <= 0.6
             fr = np.geomspace(0.05, 1.5, 24)
-            sig = [multisine(60.0, fr[k::3], 0.36 if k < 2 else 0.32, seed=10 + k) for k in range(3)]
+            sig = [multisine(45.0, fr[k::3], 0.36 if k < 2 else 0.32, seed=10 + k) for k in range(3)]
 
             def ms(t):
                 mu = np.zeros(4)
                 for f, pat in zip(sig, ('surge_both', 'sway_both', 'yaw_both')):
                     mu += f(t) * np.array(PT[pat])
                 return np.clip(mu, -0.9, 0.9).tolist()
-            add('multisine_3dof', 'multisine', 'here', 0, ps, 60.0, ms, 4.0,
+            add('multisine_3dof', 'multisine', 'here', 0, ps, 45.0, ms, 4.0,
                 'surge, sway and yaw multisines on disjoint frequencies, 0.05-1.5 Hz, |mu| <= 0.9')
             # high range: 0.60/0.80/1.00 with each pair and both signs (forward and reverse curves up to |mu| = 1)
             hf, hr = [0.60, 0.80, 1.00], [-0.60, -0.80, -1.00]
-            add('surge_front_fwd_high', 'surge_high', 'a', +1, ps, 9.0, stair(hf, 3.0, 'surge_front'), 6.0,
+            add('surge_front_fwd_high', 'surge_high', 'a', +1, ps, 9.0, stair(hf, 3.0, 'surge_front'), 4.0,
                 'front pair f(+m), m = 0.60/0.80/1.00')
-            add('surge_front_rev_high', 'surge_high', 'c', -1, ps, 9.0, stair(hr, 3.0, 'surge_front'), 6.0,
+            add('surge_front_rev_high', 'surge_high', 'c', -1, ps, 9.0, stair(hr, 3.0, 'surge_front'), 4.0,
                 'front pair f(-m), m = 0.60/0.80/1.00')
-            add('surge_rear_rev_high', 'surge_high', 'a', +1, ps, 9.0, stair(hr, 3.0, 'surge_rear'), 6.0,
+            add('surge_rear_rev_high', 'surge_high', 'a', +1, ps, 9.0, stair(hr, 3.0, 'surge_rear'), 4.0,
                 'rear pair f(-m), m = 0.60/0.80/1.00')
-            add('surge_rear_fwd_high', 'surge_high', 'c', -1, ps, 9.0, stair(hf, 3.0, 'surge_rear'), 6.0,
+            add('surge_rear_fwd_high', 'surge_high', 'c', -1, ps, 9.0, stair(hf, 3.0, 'surge_rear'), 4.0,
                 'rear pair f(+m), m = 0.60/0.80/1.00')
-            add('sway_pos_high', 'sway_high', 'a', +1, ps - math.pi / 2.0, 6.0, stair([0.65, 0.90], 3.0, 'sway_both'), 6.0,
+            add('sway_pos_high', 'sway_high', 'a', +1, ps - math.pi / 2.0, 6.0, stair([0.65, 0.90], 3.0, 'sway_both'), 4.0,
                 'sway 0.65/0.90')
             add('sway_neg_high', 'sway_high', 'c', -1, ps - math.pi / 2.0, 6.0, stair([-0.65, -0.90], 3.0, 'sway_both'),
-                6.0, 'sway -0.65/-0.90')
+                4.0, 'sway -0.65/-0.90')
             yh = [(3.0, 0.60), (3.0, 0.85), (4.0, 0.0), (3.0, -0.60), (3.0, -0.85)]
 
             def yaw_high(t):
@@ -308,49 +308,49 @@ class IdentificationExperiment(Node):
                         return [m * q for q in PT['yaw_both']]
                     t -= d
                 return [0.0] * 4
-            add('yaw_steps_high', 'yaw_high', 'center', 0, ps, sum(d for d, _ in yh), yaw_high, 6.0,
+            add('yaw_steps_high', 'yaw_high', 'center', 0, ps, sum(d for d, _ in yh), yaw_high, 4.0,
                 'yaw 0.60/0.85/0/-0.60/-0.85')
             # body-diagonal runs: u and v at once, one thruster forward and one reverse; heading at +-45 deg from the
             # arena diagonal so that the motion follows it
             dg = [0.30, 0.60, 0.90]
-            add('diag_lf_rb_pos', 'diagonal', 'a', +1, ps - math.pi / 4.0, 9.0, stair(dg, 3.0, 'diag_lf_rb'), 6.0,
+            add('diag_lf_rb_pos', 'diagonal', 'a', +1, ps - math.pi / 4.0, 9.0, stair(dg, 3.0, 'diag_lf_rb'), 4.0,
                 'LF forward + RB reverse 0.30/0.60/0.90 (body +45 deg)', hold=True)
             add('diag_lf_rb_neg', 'diagonal', 'c', -1, ps - math.pi / 4.0, 9.0, stair([-m for m in dg], 3.0, 'diag_lf_rb'),
-                6.0, 'LF reverse + RB forward 0.30/0.60/0.90 (body -135 deg)', hold=True)
-            add('diag_rf_lb_pos', 'diagonal', 'a', +1, ps + math.pi / 4.0, 9.0, stair(dg, 3.0, 'diag_rf_lb'), 6.0,
+                4.0, 'LF reverse + RB forward 0.30/0.60/0.90 (body -135 deg)', hold=True)
+            add('diag_rf_lb_pos', 'diagonal', 'a', +1, ps + math.pi / 4.0, 9.0, stair(dg, 3.0, 'diag_rf_lb'), 4.0,
                 'RF forward + LB reverse 0.30/0.60/0.90 (body -45 deg)', hold=True)
             add('diag_rf_lb_neg', 'diagonal', 'c', -1, ps + math.pi / 4.0, 9.0, stair([-m for m in dg], 3.0, 'diag_rf_lb'),
-                6.0, 'RF reverse + LB forward 0.30/0.60/0.90 (body 135 deg)', hold=True)
+                4.0, 'RF reverse + LB forward 0.30/0.60/0.90 (body 135 deg)', hold=True)
             # turning circles: surge + yaw (m11 u r in sway) and sway + yaw (m22 v r in surge), both directions
             for nm, pat, a_lin, a_yaw in (('turn_surge_ccw', 'surge_both', 0.45, 0.25), ('turn_surge_cw', 'surge_both', 0.45, -0.25),
                                           ('turn_sway_ccw', 'sway_both', 0.45, 0.25), ('turn_sway_cw', 'sway_both', 0.45, -0.25)):
-                add(nm, 'turn', 'mid', 0, ps, 14.0,
+                add(nm, 'turn', 'mid', 0, ps, 10.0,
                     (lambda p_, l_, y_: (lambda t: [l_ * a + y_ * b for a, b in zip(PT[p_], PT['yaw_both'])]))(pat, a_lin, a_yaw),
-                    6.0, f'{pat} {a_lin:.2f} + yaw_both {a_yaw:+.2f}')
+                    4.0, f'{pat} {a_lin:.2f} + yaw_both {a_yaw:+.2f}')
         elif self.program == 'validation':
             fy = lambda t: 0.20 * math.sin(2.0 * math.pi * 0.15 * t)
             st = stair([0.25, 0.40], 5.0, 'surge_front')
             add('val_surge_yaw', 'surge', 'a', +1, ps, 10.0,
-                lambda t: [b + fy(t) * q for b, q in zip(st(t), PT['yaw_both'])], 5.0,
+                lambda t: [b + fy(t) * q for b, q in zip(st(t), PT['yaw_both'])], 4.0,
                 'front pair 0.25/0.40 + yaw sine 0.20 at 0.15 Hz')
-            add('val_random', 'random', 'here', 0, ps, 40.0, smooth_random(40.0, 0.40, 0.4, seed=7), 4.0,
+            add('val_random', 'random', 'center', 0, ps, 30.0, smooth_random(30.0, 0.40, 0.4, seed=7), 4.0,
                 'independent random commands |mu| <= 0.40 (T1 range)')
 
-            def chirp(t, f0=0.05, f1=1.0, T=30.0):
+            def chirp(t, f0=0.05, f1=1.0, T=25.0):
                 return math.sin(2.0 * math.pi * (f0 * t + 0.5 * (f1 - f0) / T * t * t))
-            add('val_chirp', 'chirp', 'here', 0, ps, 30.0,
+            add('val_chirp', 'chirp', 'here', 0, ps, 25.0,
                 lambda t: [0.30 * chirp(t) * a + 0.25 * chirp(t + 7.0) * b
                            for a, b in zip(PT['sway_both'], PT['yaw_both'])], 4.0,
                 'sway + yaw chirps 0.05-1.0 Hz')
-            add('val_random_high', 'random', 'center', 0, ps, 30.0, smooth_random(30.0, 0.90, 0.4, seed=11), 4.0,
+            add('val_random_high', 'random', 'center', 0, ps, 25.0, smooth_random(25.0, 0.90, 0.4, seed=11), 4.0,
                 'independent random commands |mu| <= 0.90')
             add('val_diag', 'diagonal', 'a', +1, ps - math.pi / 4.0, 8.0,
                 lambda t: [0.75 * a + 0.15 * math.sin(2.0 * math.pi * 0.2 * t) * b
-                           for a, b in zip(PT['diag_lf_rb'], PT['yaw_both'])], 5.0,
+                           for a, b in zip(PT['diag_lf_rb'], PT['yaw_both'])], 4.0,
                 'LF forward + RB reverse 0.75 + yaw sine 0.15 at 0.2 Hz')
-            add('val_turn', 'turn', 'mid', 0, ps, 14.0,
+            add('val_turn', 'turn', 'mid', 0, ps, 12.0,
                 lambda t: [0.30 * a + 0.35 * b - 0.20 * c for a, b, c in zip(PT['surge_both'], PT['sway_both'], PT['yaw_both'])],
-                5.0, 'surge 0.30 + sway 0.35 + yaw -0.20 (drifting circle)')
+                4.0, 'surge 0.30 + sway 0.35 + yaw -0.20 (drifting circle)')
         else:
             raise ValueError(f'unknown program {self.program}')
         if self.blocks:
