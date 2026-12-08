@@ -6,6 +6,8 @@
   python3 model_identification/identify.py --bags bags_v2              # other folder of bags
   python3 model_identification/identify.py --id bags/identification_20261208_193646 \
       --val-cache bags_v2s_validation --val-label validation_dec8_rescaled      # any folder, other validation
+  python3 model_identification/identify.py --id bags/identification_20261208_195225 bags/joystick_<date> \
+      --val bags/validation_20261208_200057      # joint identification: several runs fitted together
 
 Data: <bags>/identification and <bags>/validation, recorded with launch/identification.launch.py (raw camera pose
 /usv5/camera_pose, gyro /usv5/imu/data, applied commands /usv5/motor_feedback or else /usv5/pwm_out).
@@ -53,6 +55,23 @@ def load_dir(folder):
     return prep(npz)
 
 
+def merge(Ds, guard=2.0):
+    """Several runs as one record for the fit: the time axis is continued and the first and last `guard` seconds of
+    each run are marked as gaps, so no 6 s window and no 2 s Savitzky-Golay filter of stage 1 crosses a junction."""
+    if len(Ds) == 1:
+        return Ds[0]
+    g = int(guard * FS); out = {k: [] for k in ('t', 'mu', 'nu', 'eta', 'gap')}; t0 = 0.0
+    for D in Ds:
+        gap = D['gap'].copy(); gap[:g] = True; gap[-g:] = True
+        out['t'].append(D['t'] - D['t'][0] + t0); t0 = out['t'][-1][-1] + 1.0 / FS
+        for k in ('mu', 'nu', 'eta'):
+            out[k].append(D[k])
+        out['gap'].append(gap)
+    M = {k: np.concatenate(v) for k, v in out.items()}
+    M['segt'], M['segs'] = np.array([]), np.array([])
+    return M
+
+
 def best_window(D, th, c, L=60.0, step=1.0):
     """Start of the L-second window of D whose single open-loop simulation has the smallest normalized error."""
     n, s = int(L * FS), int(step * FS)
@@ -69,7 +88,8 @@ def best_window(D, th, c, L=60.0, step=1.0):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--bags', default='bags', help='folder with identification/ and validation/')
-    ap.add_argument('--id', default='', help='identification run folder (instead of <bags>/identification)')
+    ap.add_argument('--id', nargs='+', default=[], help='identification run folder(s) (instead of <bags>/identification); '
+                    'several folders are fitted together')
     ap.add_argument('--val', default='', help='validation run folder (instead of <bags>/validation)')
     ap.add_argument('--val-cache', default='', help='validation from an existing cache/<name>.npz')
     ap.add_argument('--val-label', default='validation', help='name of the validation outputs (figure, RMSE key)')
@@ -78,7 +98,8 @@ def main():
     ap.add_argument('--thrust-ref', type=float, nargs=2, metavar=('MU', 'N'),
                     help='measured thrust of one thruster at command MU (fixes the scale instead of --mass)')
     a = ap.parse_args()
-    Did = load_dir(a.id) if a.id else load('identification', a.bags)
+    runs = {Path(f).name: load_dir(f) for f in a.id} if a.id else {'identification': load('identification', a.bags)}
+    Did = merge(list(runs.values()))
     if a.no_val:
         Dval = None
     elif a.val_cache:
@@ -86,7 +107,7 @@ def main():
     else:
         Dval = load_dir(a.val) if a.val else load('validation', a.bags)
     VL = a.val_label
-    src = a.id or f'{a.bags}/identification'
+    src = ' + '.join(a.id) if a.id else f'{a.bags}/identification'
     m = ~Did['gap']
     th1 = stage1(Did['nu'][m], Did['mu'][m], 1.0 / FS)
     th2 = stage2(Did, th1)
@@ -100,12 +121,16 @@ def main():
                stage2=dict(zip(NAMES, np.round(th2, 4).tolist())), stage2_thrust=rnd(PAPER))
     if min(th[0], th[1]) < a.mass - 1e-6:
         print(f'WARNING: m11 or m22 below the mass in air ({a.mass} kg): check the thrust reference')
-    for name, D in (('identification', Did), (VL, Dval)):
+    rep['identification_runs'] = list(runs)
+    named = [('identification', D) for D in runs.values()] if len(runs) == 1 else \
+        list(runs.items())
+    for name, D in named + [(VL, Dval)]:
         if D is None:
             continue
         full = V.sim_record(D, th, c=c)
+        sg = V.sim_segments(D, th, c=c) if len(D['segs']) else []
         rep[f'rmse_{name}'] = dict(
-            segments=dict(zip('uvr', V.rmse(V.sim_segments(D, th, c=c)).round(4).tolist())),
+            segments=dict(zip('uvr', V.rmse(sg).round(4).tolist())) if sg else None,
             full_record=dict(zip('uvr', np.sqrt(((full - D['nu']) ** 2).mean(0)).round(4).tolist())),
             stage2_full_record=dict(zip('uvr', np.sqrt(((V.sim_record(D, th2) - D['nu']) ** 2).mean(0)).round(4).tolist())))
         plots.fig_full(D, th, full, HERE / f'{name}_full.png', f'{name.capitalize()} experiment, full record (stage 3)')
@@ -120,8 +145,9 @@ def main():
           **dict(zip('uvr', np.sqrt(((sim - Dval['nu'][k0:k0 + n]) ** 2).mean(0)).round(4).tolist())))
     (HERE / 'model.json').write_text(json.dumps(rep, indent=1))
     th_e, c_e = estimation_fit(Did, th, c)
-    rep['estimation'] = dict(parameters=dict(zip(NAMES, np.round(th_e, 4).tolist())), thrust=rnd(c_e),
-                             rmse_identification_full_record=dict(zip('uvr', np.sqrt(((V.sim_record(Did, th_e, c=c_e) - Did['nu']) ** 2).mean(0)).round(4).tolist())))
+    rep['estimation'] = dict(parameters=dict(zip(NAMES, np.round(th_e, 4).tolist())), thrust=rnd(c_e))
+    for name, D in named:
+        rep['estimation'][f'rmse_{name}_full_record'] = dict(zip('uvr', np.sqrt(((V.sim_record(D, th_e, c=c_e) - D['nu']) ** 2).mean(0)).round(4).tolist()))
     if Dval is not None:
         rep['estimation'][f'rmse_{VL}_full_record'] = dict(zip('uvr', np.sqrt(((V.sim_record(Dval, th_e, c=c_e) - Dval['nu']) ** 2).mean(0)).round(4).tolist()))
     (HERE / 'model.json').write_text(json.dumps(rep, indent=1))

@@ -152,3 +152,13 @@ quadratic damping repeat within 1-2 % between runs 1 and 2; the linear terms and
 Propagated to pladypos/config/{model_params,thrusters_config}.json, smc_full_actuated/{model_params,thrusters_config}.json,
 smc_controller.py, sta_sim.py (KP, KN), full_actuated_flatness_planning/src/usv_model.hpp (PAR_A, K_POS, K_NEG),
 experimental_tools/usv.py, gcs_error_control_plotter.py, control_example.py (thrust only).
+
+## Joystick run and joint identification (planned 2026-12-08)
+
+T1 with the definitive model worked, but in go-to-start the real boat is faster than the model: the programmed runs
+reach only |u| 0.66, |v| 0.74 m/s, so the high-speed damping is extrapolated. Extra run driven by hand from the GCS
+(`teleop.launch.py`), recorded on the boat: `ros2 launch pladypos identification.launch.py program:=joystick`
+(bag only, same topics; the fit uses the commands applied by the Arduino, /usv5/motor_feedback, so the joystick
+commands sent through Zenoh need not arrive in the bag). Joint fit: `identify.py --id <identification> <joystick>
+--val <validation>`: the runs are concatenated with 2 s guards at the junctions (no 6 s window and no stage-1 filter
+crosses them) and the RMSE is reported per run (`segments` only for programmed runs).
