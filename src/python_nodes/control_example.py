@@ -68,7 +68,7 @@ PHI_ALLOC = np.array([
 PHI_PINV = np.linalg.pinv(PHI_ALLOC)
 
 # Thrust of each thruster f = K_POS mu|mu| (mu >= 0), K_NEG mu|mu| (mu < 0) (config/thrusters_config.json)
-K_POS, K_NEG = 8.4925, 4.2175
+K_POS, K_NEG = 7.5356, 4.7579
 
 # Symmetric per-thruster limit [N] so reverse saturation (-4.22 N) never causes parasitic XY drift
 F_SYM_MAX = 4.0

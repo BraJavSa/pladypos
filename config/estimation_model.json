@@ -1,23 +1,23 @@
 {
- "description": "model used ONLY by the state estimation (direct_usv_fusion.py): best approximation of the motion (thrust exponents free), not the physical model; the controllers keep model_params.json and thrusters_config.json",
- "source": "Dec 8 2026: theta and thrust curves fitted together on the identification run and T1-T3, min(m11, m22) = 25 kg. EKF replay T1/T2: 4.6/4.5 cm after 3 s without camera (stage 2: 8.8/7.2, physical stage 3: 9.7/8.8)",
+ "description": "model used ONLY by the state estimation (direct_usv_fusion.py): best approximation of the motion (stage 3 with free thrust exponents), not the physical model; the controllers keep model_params.json and thrusters_config.json",
+ "source": "model_identification/identify.py estimation fit, bags bags_v2, scale: min(m11, m22) = 25.0 kg (mass in air)",
  "parameters": {
-  "m11": 25.7037,
-  "m22": 25.0214,
-  "m33": 1.1027,
-  "Xu": 4.1812,
-  "Xuu": 34.3353,
-  "Yv": 4.9463,
-  "Yvv": 30.5462,
-  "Nr": 0.8362,
-  "Nrr": 0.8444
+  "m11": 25.0,
+  "m22": 25.8858,
+  "m33": 0.906,
+  "Xu": 5.0381,
+  "Xuu": 28.3886,
+  "Yv": 5.1742,
+  "Yvv": 35.4992,
+  "Nr": 0.5443,
+  "Nrr": 1.017
  },
  "thrust_model": {
   "type": "power",
   "description": "f = k_pos mu^p_pos (mu >= 0), -k_neg |mu|^p_neg (mu < 0); p = 2 is k mu|mu|",
-  "k_pos": 3.9808,
-  "p_pos": 1.1872,
-  "k_neg": 2.9954,
-  "p_neg": 1.288
+  "k_pos": 4.9052,
+  "p_pos": 1.3727,
+  "k_neg": 3.4197,
+  "p_neg": 1.5149
  }
 }
