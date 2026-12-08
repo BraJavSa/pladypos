@@ -117,7 +117,8 @@ def generate_launch_description():
     )
     nodes.append(visual_tag_estimator)
 
-    # 4. Static TF: camera -> odom (NED: water is +5.1 m along +Z_cam, same orientation = identity)
+    # 4. Static TF: camera -> odom (NED: the tag plane is +8.06 m along +Z_cam, same orientation = identity;
+    #    5.1 m until 2026-12-08, the PnP distance with the wrong tag size 0.25 m: 5.1 x 0.395 / 0.25 = 8.06 m)
     static_tf_camera_to_odom = Node(
         package='tf2_ros',
         executable='static_transform_publisher',
@@ -126,7 +127,7 @@ def generate_launch_description():
         arguments=[
             '--x', '0.0',
             '--y', '0.0',
-            '--z', '5.1',
+            '--z', '8.06',
             '--qx', '0.0',
             '--qy', '0.0',
             '--qz', '0.0',
@@ -147,7 +148,7 @@ def generate_launch_description():
             '-p', 'odom_topic:=/usv5/odometry/filtered',
             '-p', 'frame_id:=odom',
             '-p', 'child_frame_id:=usv5_odom',
-            '-p', 'water_depth:=5.1',
+            '-p', 'water_depth:=8.06',
             '-p', 'alpha_pos:=0.45',
             '-p', 'yaw_corr_rate:=0.08',
             '-p', 'imu_timeout_sec:=0.5'

@@ -150,9 +150,10 @@ class IdentificationExperiment(Node):
         P('pwm_topic', '/usv5/pwm_out')
         P('autonomous_topic', '/usv5/autonomous_active')
         # pool frame (experimental_tools/config/experiments.yaml): p_odom = origin + R(yaw) p_pool
-        P('pool_origin', [-4.3201, -1.8269])         # pool frame of experiments.yaml (workspace of Dec 2026)
-        P('pool_yaw_deg', 2.586)
-        P('arena', [0.263, 6.587, 0.257, 6.008])     # xmin, xmax, ymin, ymax in the pool frame [m]
+        # pool frame of experiments.yaml (corners measured on 2026-12-08 with the tag fixed, 0.395 m)
+        P('pool_origin', [-6.8515, -2.2826])
+        P('pool_yaw_deg', -0.010)
+        P('arena', [0.532, 9.258, 0.826, 9.096])     # xmin, xmax, ymin, ymax in the pool frame [m]
         P('wall_margin', 0.30)                       # the predicted stop point must stay this far inside the arena
         P('stop_time', 3.0)                          # stop distance = speed * stop_time (coast time constant ~3 s)
         P('run_extra', 0.40)                         # a run ends this much earlier, so its coast-down fits [m]

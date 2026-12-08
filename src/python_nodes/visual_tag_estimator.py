@@ -568,7 +568,7 @@ class VisualTagEstimatorNode(Node):
                 continue
 
             x, y, z, qw, qx, qy, qz = res
-            z = 5.1
+            z = 8.06   # camera height over the tag plane [m] (5.1 with the wrong tag size 0.25 m: x0.395/0.25)
             now_sec = time.monotonic()
 
             if self.use_filter:
