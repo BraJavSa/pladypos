@@ -148,40 +148,45 @@ def _thrust(mu: float, k: dict) -> float:
 
 
 class FossenEKF:
-    """7-state NED/FRD Extended Kalman Filter: x = [x, y, psi, u, v, r, b_r] (includes online gyro yaw-rate bias)."""
+    """9-state NED/FRD Extended Kalman Filter: x = [x, y, psi, u, v, r, b_r, d_u, d_v]: online gyro yaw-rate bias and
+    unknown surge/sway accelerations d_u, d_v (random walk), the part of the motion that the model does not explain
+    (pool disturbance, thrust error). Without them the camera corrected only the position and the velocity stayed
+    biased (T1, Dec 2026: speed 8 % below the derivative of the pose -> 3.6 cm constant lead of the controller)."""
 
     def __init__(self, model: dict, B: np.ndarray, thrust: dict):
         self.p = model
         self.B = B
         self.thrust = thrust
-        self.x = np.zeros(7, dtype=float)
-        self.P = np.diag([0.5, 0.5, 0.5, 0.2, 0.2, 0.2, 0.05])
+        self.x = np.zeros(9, dtype=float)
+        self.P = np.diag([0.5, 0.5, 0.5, 0.2, 0.2, 0.2, 0.05, 0.01, 0.01])
 
         # Process noise PSD (continuous-time Q, multiplied by dt in predict)
         # b_r random walk (0.005) tracks online gyro bias steps within ~2-3 s using camera yaw
-        self.Q = np.diag([0.002, 0.002, 0.002, 0.12, 0.12, 0.25, 0.005])
+        self.Q = np.diag([0.002, 0.002, 0.002, 0.12, 0.12, 0.25, 0.005, 0.001, 0.001])
 
         # Measurement noise covariances
         self.R_cam = np.diag([0.015 ** 2, 0.015 ** 2, 0.025 ** 2])   # AprilTag [x, y, psi]
         self.R_imu_r = 0.015 ** 2                                     # 100 Hz gyro r + b_r
 
-        self.H_cam = np.zeros((3, 7), dtype=float)
+        self.H_cam = np.zeros((3, 9), dtype=float)
         self.H_cam[0, 0] = 1.0
         self.H_cam[1, 1] = 1.0
         self.H_cam[2, 2] = 1.0
 
+        self.dist_off = False         # q_dist <= 0: d_u, d_v stay at 0
         self.bias_gate = 0.0          # sigma of the gyro innovation that marks a bias step (0: off)
         self.bias_persist = 3         # consecutive gyro samples beyond the gate
         self.bias_count = 0
 
-        self.H_r = np.zeros((1, 7), dtype=float)
+        self.H_r = np.zeros((1, 9), dtype=float)
         self.H_r[0, 5] = 1.0
         self.H_r[0, 6] = 1.0
-        self.I7 = np.eye(7, dtype=float)
+        self.I7 = np.eye(9, dtype=float)
 
     def reset_pose(self, x: float, y: float, psi: float):
-        self.x[:] = [x, y, normalize_angle(psi), 0.0, 0.0, 0.0, 0.0]
-        self.P = np.diag([0.02, 0.02, 0.02, 0.10, 0.10, 0.10, 0.02])
+        self.x[:] = [x, y, normalize_angle(psi), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        d0 = 0.0 if self.dist_off else 0.01
+        self.P = np.diag([0.02, 0.02, 0.02, 0.10, 0.10, 0.10, 0.02, d0, d0])
 
     def tau_from_mu(self, mu) -> np.ndarray:
         f = np.array([_thrust(float(m), self.thrust) for m in mu], dtype=float)
@@ -197,12 +202,12 @@ class FossenEKF:
         yv, yvv = p['Yv'], p['Yvv']
         nr, nrr = p['Nr'], p['Nrr']
 
-        _, _, psi, u, v, r, _ = self.x
+        _, _, psi, u, v, r, _, d_u, d_v = self.x
         c, s = math.cos(psi), math.sin(psi)
 
         # Continuous-time 3-DOF Fossen dynamics in NED/FRD
-        du = (tau[0] + m2 * v * r - (xu + xuu * abs(u)) * u) / m1
-        dv = (tau[1] - m1 * u * r - (yv + yvv * abs(v)) * v) / m2
+        du = (tau[0] + m2 * v * r - (xu + xuu * abs(u)) * u) / m1 + d_u
+        dv = (tau[1] - m1 * u * r - (yv + yvv * abs(v)) * v) / m2 + d_v
         dr = (tau[2] - (m2 - m1) * u * v - (nr + nrr * abs(r)) * r) / m3
 
         # State propagation (semi-implicit Euler for velocity -> position stability)
@@ -220,7 +225,7 @@ class FossenEKF:
         self.x[5] = r_new
 
         # Analytical Jacobian F = I + A * dt
-        A = np.zeros((7, 7), dtype=float)
+        A = np.zeros((9, 9), dtype=float)
         A[0, 2] = -s * u - c * v
         A[0, 3] = c
         A[0, 4] = -s
@@ -240,6 +245,8 @@ class FossenEKF:
         A[5, 3] = -((m2 - m1) * v) / m3
         A[5, 4] = -((m2 - m1) * u) / m3
         A[5, 5] = -(nr + 2.0 * nrr * abs(r)) / m3
+        A[3, 7] = 1.0
+        A[4, 8] = 1.0
 
         F = self.I7 + A * dt
         self.P = F @ self.P @ F.T + self.Q * dt
@@ -266,6 +273,7 @@ class FossenEKF:
         self.x = self.x + K * y_innov
         self.x[2] = normalize_angle(self.x[2])
         self.x[6] = float(np.clip(self.x[6], -0.5, 0.5))
+        self.x[7:9] = np.clip(self.x[7:9], -0.5, 0.5)
         IKH = self.I7 - np.outer(K, self.H_r[0])
         self.P = IKH @ self.P @ IKH.T + np.outer(K, K) * self.R_imu_r
         self.P = 0.5 * (self.P + self.P.T)
@@ -289,6 +297,7 @@ class FossenEKF:
         self.x = self.x + K @ innov
         self.x[2] = normalize_angle(self.x[2])
         self.x[6] = float(np.clip(self.x[6], -0.5, 0.5))
+        self.x[7:9] = np.clip(self.x[7:9], -0.5, 0.5)
         IKH = self.I7 - K @ self.H_cam
         self.P = IKH @ self.P @ IKH.T + K @ self.R_cam @ K.T
         self.P = 0.5 * (self.P + self.P.T)
@@ -325,6 +334,10 @@ class DirectUsvFusion(Node):
         self.declare_parameter('q_vel', 0.002)
         self.declare_parameter('q_r', 0.04)
         self.declare_parameter('q_bias', 0.00003)
+        # random walk of the unknown accelerations d_u, d_v [m/s^2]^2/s. Offline replay of T1, validation and joystick
+        # (Dec 8): the speed went from 0.92-0.94 to 0.97-0.99 of the derivative of the pose, sway velocity error
+        # 18.5 -> 7.8 mm/s in T1, slightly more velocity noise. 0: d_u, d_v frozen at 0 (previous 7-state filter).
+        self.declare_parameter('q_dist', 0.001)
         self.declare_parameter('r_cam_pos', 0.010)
         # The camera corrections are spread over this time constant in the published state (the filter itself is
         # corrected at once): after a camera gap the correction is a jump of 4-8 mm (T1: 22 gaps > 0.15 s in 84 s), the
@@ -362,7 +375,10 @@ class DirectUsvFusion(Node):
         model, thrust, B = _load_vehicle_model()
         self.ekf = FossenEKF(model, B, thrust)
         gp = lambda n: float(self.get_parameter(n).value)
-        self.ekf.Q = np.diag([gp('q_pos'), gp('q_pos'), gp('q_psi'), gp('q_vel'), gp('q_vel'), gp('q_r'), gp('q_bias')])
+        self.ekf.Q = np.diag([gp('q_pos'), gp('q_pos'), gp('q_psi'), gp('q_vel'), gp('q_vel'), gp('q_r'), gp('q_bias'),
+                              gp('q_dist'), gp('q_dist')])
+        if gp('q_dist') <= 0.0:                      # disturbance states off: no initial uncertainty either
+            self.ekf.dist_off = True
         self.ekf.R_cam = np.diag([gp('r_cam_pos') ** 2, gp('r_cam_pos') ** 2, gp('r_cam_psi') ** 2])
         self.ekf.R_imu_r = gp('r_gyro') ** 2
         self.ekf.bias_gate = gp('bias_gate')
@@ -402,8 +418,8 @@ class DirectUsvFusion(Node):
         self.blend_t = None
         self.create_timer(self.pub_period, self.timer_tick)
         self.get_logger().info(
-            "Fossen Model-Based 7-State EKF Fusion ready on server (NED/FRD, camera + IMU + /usv5/pwm_out); "
-            f"q_pos {gp('q_pos'):g} q_psi {gp('q_psi'):g} q_vel {gp('q_vel'):g} q_bias {gp('q_bias'):g} "
+            "Fossen Model-Based 9-State EKF Fusion ready on server (NED/FRD, camera + IMU + /usv5/pwm_out); "
+            f"q_pos {gp('q_pos'):g} q_psi {gp('q_psi'):g} q_vel {gp('q_vel'):g} q_bias {gp('q_bias'):g} q_dist {gp('q_dist'):g} "
             f"r_cam_pos {gp('r_cam_pos'):g} r_cam_psi {gp('r_cam_psi'):g} r_gyro {gp('r_gyro'):g} q_r {gp('q_r'):g} "
             f"bias_gate {gp('bias_gate'):g} camera delay compensation {self.delay_comp} (default {self.delay_default:g} s)"
         )
