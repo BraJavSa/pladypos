@@ -1,0 +1,23 @@
+{
+ "description": "model used ONLY by the state estimation (direct_usv_fusion.py): best approximation of the motion (thrust exponents free), not the physical model; the controllers keep model_params.json and thrusters_config.json",
+ "source": "Dec 8 2026: theta and thrust curves fitted together on the identification run and T1-T3, min(m11, m22) = 25 kg. EKF replay T1/T2: 4.6/4.5 cm after 3 s without camera (stage 2: 8.8/7.2, physical stage 3: 9.7/8.8)",
+ "parameters": {
+  "m11": 25.7037,
+  "m22": 25.0214,
+  "m33": 1.1027,
+  "Xu": 4.1812,
+  "Xuu": 34.3353,
+  "Yv": 4.9463,
+  "Yvv": 30.5462,
+  "Nr": 0.8362,
+  "Nrr": 0.8444
+ },
+ "thrust_model": {
+  "type": "power",
+  "description": "f = k_pos mu^p_pos (mu >= 0), -k_neg |mu|^p_neg (mu < 0); p = 2 is k mu|mu|",
+  "k_pos": 3.9808,
+  "p_pos": 1.1872,
+  "k_neg": 2.9954,
+  "p_neg": 1.288
+ }
+}

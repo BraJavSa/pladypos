@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """
 identification_experiment.py
-Short open-loop experiments for the identification (program 'identification', ~5 min) and the validation (program
-'validation', ~2 min) of the 3-DOF model of PlaDyPos, focused on the commands the controllers use (|mu| <= 0.7).
+Open-loop experiments for the identification (program 'identification', ~9-10 min) and the validation (program
+'validation', ~3-4 min) of the 3-DOF model of PlaDyPos, thrust curves included, over the whole command range.
 
-Why: an earlier model had been identified with the joystick at full command (|mu| = 1) and a fixed
-thrust curve; at |mu| ~ 0.1-0.4 it needs only 20-30 % of its damping (T1, Dec 2026). Those six full-command
-experiments are kept: they cover |mu| = 1, these cover the low range.
+Why (Dec 2026): the first runs reached |mu| = 0.5 forward and 0.76 reverse and moved along one body axis at a time.
+The controllers saturate at |mu| = 1, the thrust is not mu|mu| (stage 3 of model_identification), and m11, m22 are
+separated only by the coupling terms (m22 v r in surge, m11 u r in sway, (m22 - m11) u v in yaw), which need
+motion along two axes at once. Blocks added: surge/sway/yaw up to |mu| = 1 (*_high), body-diagonal runs, turning
+circles (surge + yaw, sway + yaw) and a stronger multisine.
 
 Design:
 - Command patterns with pure generalized forces (order RF, LF, RB, LB = Arduino channels 1-4), exact also when the
@@ -18,9 +20,17 @@ Design:
   the levels give the thrust curve per direction and pair, the coast-down gives the damping alone (no thrust), which
   separates thrust from damping. Consecutive runs go back and forth and start where the previous one ended.
 - Yaw staircase with coast-downs, and a 60 s zero-mean multisine on the three axes at once on disjoint frequencies
-  (0.05-1.5 Hz): inertia, thruster lag, dead-zone crossings, coupling.
-- Validation: surge staircase + yaw sine, 45 s of independent random commands |mu| <= 0.4 (T1 range), sway + yaw
-  chirps 0.05-1.0 Hz.
+  (0.05-1.5 Hz, |mu| <= 0.9): inertia, thruster lag, dead-zone crossings, coupling.
+- High range (blocks surge_high, sway_high, yaw_high): staircases 0.60/0.80/1.00, 3 s per level, both pairs and
+  both signs, each followed by a coast-down.
+- Diagonal (block diagonal): one diagonal pair, [0, 1, -1, 0] (LF, RB) or [1, 0, 0, -1] (RF, LB), moves the
+  vehicle at 45 deg in the body frame (u and v at once) with one thruster forward and one reverse; staircases
+  0.30/0.60/0.90 with a weak heading hold (the yaw term is recorded with the commands).
+- Turning circles (block turn): surge + yaw and sway + yaw at once, both directions.
+- Validation: surge staircase + yaw sine, random commands |mu| <= 0.4 and |mu| <= 0.9, sway + yaw chirps
+  0.05-1.0 Hz, a diagonal run and circles with other levels than the identification.
+- Start: the commands begin when serial_bridge_node is subscribed to the commands, plus 1 s of zeros (in Dec 2026
+  the first 2-3 s of commands of a new node did not reach the thrusters).
 - Safety: a run ends when the predicted stop point (position + velocity * stop_time) gets within wall_margin +
   run_extra of the arena edge (the coast-down still fits); a slow PD brakes only if the coast-down would leave it.
   Without odometry for odom_timeout the thrusters stop.
@@ -51,6 +61,8 @@ PATTERNS = {
     'surge_both': [1.0, 1.0, -1.0, -1.0],
     'sway_both': [-1.0, 1.0, -1.0, 1.0],
     'yaw_both': [-1.0, 1.0, 1.0, -1.0],
+    'diag_lf_rb': [0.0, 1.0, -1.0, 0.0],      # m > 0: body direction +45 deg (forward-right, FRD), LF forward, RB reverse
+    'diag_rf_lb': [1.0, 0.0, 0.0, -1.0],      # m > 0: body direction -45 deg (forward-left), RF forward, LB reverse
 }
 
 
@@ -138,9 +150,9 @@ class IdentificationExperiment(Node):
         P('pwm_topic', '/usv5/pwm_out')
         P('autonomous_topic', '/usv5/autonomous_active')
         # pool frame (experimental_tools/config/experiments.yaml): p_odom = origin + R(yaw) p_pool
-        P('pool_origin', [-1.9976, -1.8957])
-        P('pool_yaw_deg', 1.057)
-        P('arena', [0.687, 6.065, 0.623, 6.096])     # xmin, xmax, ymin, ymax in the pool frame [m]
+        P('pool_origin', [-4.3201, -1.8269])         # pool frame of experiments.yaml (workspace of Dec 2026)
+        P('pool_yaw_deg', 2.586)
+        P('arena', [0.263, 6.587, 0.257, 6.008])     # xmin, xmax, ymin, ymax in the pool frame [m]
         P('wall_margin', 0.30)                       # the predicted stop point must stay this far inside the arena
         P('stop_time', 3.0)                          # stop distance = speed * stop_time (coast time constant ~3 s)
         P('run_extra', 0.40)                         # a run ends this much earlier, so its coast-down fits [m]
@@ -149,6 +161,8 @@ class IdentificationExperiment(Node):
         P('room', 3.0)                               # a diagonal run starts where the vehicle is if it has this much
                                                      # diagonal ahead; otherwise at the end of the diagonal [m]
         P('odom_timeout', 0.3)
+        P('actuator_nodes', ['serial_bridge_node', 'usv_sim'])   # the program starts when one of them listens
+        P('warmup', 1.0)                             # ... plus this long of zero commands [s]
         P('rate', 30.0)
         g = lambda n: self.get_parameter(n).value
         self.program = str(g('program'))
@@ -163,6 +177,10 @@ class IdentificationExperiment(Node):
         self.room = float(g('room'))
         self.odom_timeout = float(g('odom_timeout'))
         self.dt = 1.0 / float(g('rate'))
+        self.actuators = set(g('actuator_nodes'))
+        self.warmup = float(g('warmup'))
+        self.pwm_topic = str(g('pwm_topic'))
+        self.t_linked = None
 
         out = str(g('out_dir')) or os.path.expanduser(
             f'~/experiments/{self.program}_{datetime.now().strftime("%Y%m%d_%H%M%S")}')
@@ -208,12 +226,13 @@ class IdentificationExperiment(Node):
         self.settled_since = None
         self.finished = False
         self.mu = [0.0] * 4
+        self.psi_hold = None
         self.create_timer(self.dt, self.tick)
         self.create_timer(5.0, self._check_camera)
 
     # ------------------------------------------------------------------ program
     def _program(self):
-        """Segments: start ('a'/'c' = ends of the diagonal, 'center', 'here'), heading, run T with mu = fn(t), then a
+        """Segments: start ('a'/'c' = ends of the diagonal, 'center', 'mid' = always the centre, 'here'), heading, run T with mu = fn(t), then a
         coast-down with the thrusters at zero. dir: +1 runs towards c, -1 towards a (diagonal runs)."""
         S = []
         ps = self.diag_psi
@@ -225,9 +244,9 @@ class IdentificationExperiment(Node):
                 return [levels[k] * q for q in PT[pat]]
             return f
 
-        def add(name, block, start, direction, psi, T, fn, coast, desc):
+        def add(name, block, start, direction, psi, T, fn, coast, desc, hold=False):
             S.append(dict(name=name, block=block, start=start, dir=direction, psi=psi, T=T, fn=fn, coast=coast,
-                          desc=desc))
+                          desc=desc, hold=hold))
 
         if self.program == 'identification':
             # surge staircases (4 s per level) along the diagonal + coast-down: forward and reverse curve of each pair.
@@ -258,22 +277,63 @@ class IdentificationExperiment(Node):
             add('yaw_steps', 'yaw', 'center', 0, ps, sum(d for d, _ in yl), yaw_seq, 6.0, 'yaw 0.20/0.45/0/-0.20/-0.45')
             # zero-mean multisine on the three axes at once, disjoint frequencies (0.05-1.5 Hz), |mu| <= 0.6
             fr = np.geomspace(0.05, 1.5, 24)
-            sig = [multisine(60.0, fr[k::3], 0.25 if k < 2 else 0.22, seed=10 + k) for k in range(3)]
+            sig = [multisine(60.0, fr[k::3], 0.36 if k < 2 else 0.32, seed=10 + k) for k in range(3)]
 
             def ms(t):
                 mu = np.zeros(4)
                 for f, pat in zip(sig, ('surge_both', 'sway_both', 'yaw_both')):
                     mu += f(t) * np.array(PT[pat])
-                return np.clip(mu, -0.6, 0.6).tolist()
+                return np.clip(mu, -0.9, 0.9).tolist()
             add('multisine_3dof', 'multisine', 'here', 0, ps, 60.0, ms, 4.0,
-                'surge, sway and yaw multisines on disjoint frequencies, 0.05-1.5 Hz')
+                'surge, sway and yaw multisines on disjoint frequencies, 0.05-1.5 Hz, |mu| <= 0.9')
+            # high range: 0.60/0.80/1.00 with each pair and both signs (forward and reverse curves up to |mu| = 1)
+            hf, hr = [0.60, 0.80, 1.00], [-0.60, -0.80, -1.00]
+            add('surge_front_fwd_high', 'surge_high', 'a', +1, ps, 9.0, stair(hf, 3.0, 'surge_front'), 6.0,
+                'front pair f(+m), m = 0.60/0.80/1.00')
+            add('surge_front_rev_high', 'surge_high', 'c', -1, ps, 9.0, stair(hr, 3.0, 'surge_front'), 6.0,
+                'front pair f(-m), m = 0.60/0.80/1.00')
+            add('surge_rear_rev_high', 'surge_high', 'a', +1, ps, 9.0, stair(hr, 3.0, 'surge_rear'), 6.0,
+                'rear pair f(-m), m = 0.60/0.80/1.00')
+            add('surge_rear_fwd_high', 'surge_high', 'c', -1, ps, 9.0, stair(hf, 3.0, 'surge_rear'), 6.0,
+                'rear pair f(+m), m = 0.60/0.80/1.00')
+            add('sway_pos_high', 'sway_high', 'a', +1, ps - math.pi / 2.0, 6.0, stair([0.65, 0.90], 3.0, 'sway_both'), 6.0,
+                'sway 0.65/0.90')
+            add('sway_neg_high', 'sway_high', 'c', -1, ps - math.pi / 2.0, 6.0, stair([-0.65, -0.90], 3.0, 'sway_both'),
+                6.0, 'sway -0.65/-0.90')
+            yh = [(3.0, 0.60), (3.0, 0.85), (4.0, 0.0), (3.0, -0.60), (3.0, -0.85)]
+
+            def yaw_high(t):
+                for d, m in yh:
+                    if t < d:
+                        return [m * q for q in PT['yaw_both']]
+                    t -= d
+                return [0.0] * 4
+            add('yaw_steps_high', 'yaw_high', 'center', 0, ps, sum(d for d, _ in yh), yaw_high, 6.0,
+                'yaw 0.60/0.85/0/-0.60/-0.85')
+            # body-diagonal runs: u and v at once, one thruster forward and one reverse; heading at +-45 deg from the
+            # arena diagonal so that the motion follows it
+            dg = [0.30, 0.60, 0.90]
+            add('diag_lf_rb_pos', 'diagonal', 'a', +1, ps - math.pi / 4.0, 9.0, stair(dg, 3.0, 'diag_lf_rb'), 6.0,
+                'LF forward + RB reverse 0.30/0.60/0.90 (body +45 deg)', hold=True)
+            add('diag_lf_rb_neg', 'diagonal', 'c', -1, ps - math.pi / 4.0, 9.0, stair([-m for m in dg], 3.0, 'diag_lf_rb'),
+                6.0, 'LF reverse + RB forward 0.30/0.60/0.90 (body -135 deg)', hold=True)
+            add('diag_rf_lb_pos', 'diagonal', 'a', +1, ps + math.pi / 4.0, 9.0, stair(dg, 3.0, 'diag_rf_lb'), 6.0,
+                'RF forward + LB reverse 0.30/0.60/0.90 (body -45 deg)', hold=True)
+            add('diag_rf_lb_neg', 'diagonal', 'c', -1, ps + math.pi / 4.0, 9.0, stair([-m for m in dg], 3.0, 'diag_rf_lb'),
+                6.0, 'RF reverse + LB forward 0.30/0.60/0.90 (body 135 deg)', hold=True)
+            # turning circles: surge + yaw (m11 u r in sway) and sway + yaw (m22 v r in surge), both directions
+            for nm, pat, a_lin, a_yaw in (('turn_surge_ccw', 'surge_both', 0.45, 0.25), ('turn_surge_cw', 'surge_both', 0.45, -0.25),
+                                          ('turn_sway_ccw', 'sway_both', 0.45, 0.25), ('turn_sway_cw', 'sway_both', 0.45, -0.25)):
+                add(nm, 'turn', 'mid', 0, ps, 14.0,
+                    (lambda p_, l_, y_: (lambda t: [l_ * a + y_ * b for a, b in zip(PT[p_], PT['yaw_both'])]))(pat, a_lin, a_yaw),
+                    6.0, f'{pat} {a_lin:.2f} + yaw_both {a_yaw:+.2f}')
         elif self.program == 'validation':
             fy = lambda t: 0.20 * math.sin(2.0 * math.pi * 0.15 * t)
             st = stair([0.25, 0.40], 5.0, 'surge_front')
             add('val_surge_yaw', 'surge', 'a', +1, ps, 10.0,
                 lambda t: [b + fy(t) * q for b, q in zip(st(t), PT['yaw_both'])], 5.0,
                 'front pair 0.25/0.40 + yaw sine 0.20 at 0.15 Hz')
-            add('val_random', 'random', 'here', 0, ps, 45.0, smooth_random(45.0, 0.40, 0.4, seed=7), 4.0,
+            add('val_random', 'random', 'here', 0, ps, 40.0, smooth_random(40.0, 0.40, 0.4, seed=7), 4.0,
                 'independent random commands |mu| <= 0.40 (T1 range)')
 
             def chirp(t, f0=0.05, f1=1.0, T=30.0):
@@ -282,6 +342,15 @@ class IdentificationExperiment(Node):
                 lambda t: [0.30 * chirp(t) * a + 0.25 * chirp(t + 7.0) * b
                            for a, b in zip(PT['sway_both'], PT['yaw_both'])], 4.0,
                 'sway + yaw chirps 0.05-1.0 Hz')
+            add('val_random_high', 'random', 'center', 0, ps, 30.0, smooth_random(30.0, 0.90, 0.4, seed=11), 4.0,
+                'independent random commands |mu| <= 0.90')
+            add('val_diag', 'diagonal', 'a', +1, ps - math.pi / 4.0, 8.0,
+                lambda t: [0.75 * a + 0.15 * math.sin(2.0 * math.pi * 0.2 * t) * b
+                           for a, b in zip(PT['diag_lf_rb'], PT['yaw_both'])], 5.0,
+                'LF forward + RB reverse 0.75 + yaw sine 0.15 at 0.2 Hz')
+            add('val_turn', 'turn', 'mid', 0, ps, 14.0,
+                lambda t: [0.30 * a + 0.35 * b - 0.20 * c for a, b, c in zip(PT['surge_both'], PT['sway_both'], PT['yaw_both'])],
+                5.0, 'surge 0.30 + sway 0.35 + yaw -0.20 (drifting circle)')
         else:
             raise ValueError(f'unknown program {self.program}')
         if self.blocks:
@@ -321,7 +390,25 @@ class IdentificationExperiment(Node):
         self.seg_pub.publish(String(data=json.dumps(info)))
         self.get_logger().info(f'[{self.i + 1}/{len(self.segments)}] {seg.get("name", "")}: {phase}')
 
+    def _ready(self):
+        """Zeros until a thruster node listens to the commands, then `warmup` s more."""
+        if self.t_linked is not None and time.monotonic() - self.t_linked >= self.warmup:
+            return True
+        self._send([0.0] * 4)
+        if self.t_linked is None:
+            names = {i.node_name for i in self.get_subscriptions_info_by_topic(self.pwm_topic)}
+            if names & self.actuators:
+                self.t_linked = time.monotonic()
+                self.get_logger().info(f'thrusters linked ({", ".join(sorted(names & self.actuators))}), '
+                                       f'start in {self.warmup:.1f} s')
+            else:
+                self.get_logger().warn(f'waiting for {"/".join(sorted(self.actuators))} on {self.pwm_topic}',
+                                       throttle_duration_sec=2.0)
+        return False
+
     def _set_phase(self, phase):
+        if phase == 'run':
+            self.psi_hold = None
         self.phase = phase
         self.t_phase = time.monotonic()
         self._announce(phase)
@@ -381,6 +468,8 @@ class IdentificationExperiment(Node):
             self.finished = True
             self.csv.close()
             return
+        if not self._ready():
+            return
         seg = self.segments[self.i]
         now = time.monotonic()
         if self.phase == 'wait':
@@ -411,7 +500,13 @@ class IdentificationExperiment(Node):
                 self.get_logger().info('stop point near the wall: run ended, coasting')
                 self._set_phase('coast')
             else:
-                self._send(seg['fn'](t))
+                mu = np.array(seg['fn'](t), float)
+                if seg.get('hold'):      # weak heading hold on the yaw pattern (recorded with the commands)
+                    if self.psi_hold is None:
+                        self.psi_hold = self.state[2]
+                    dy = float(np.clip(1.0 * wrap(self.psi_hold - self.state[2]) - 0.5 * self.state[5], -0.25, 0.25))
+                    mu = mu + dy * np.array(PATTERNS['yaw_both'])
+                self._send(mu.tolist())
         if self.phase == 'coast':
             # coast-down with the thrusters at zero
             self._send([0.0] * 4)
@@ -434,6 +529,9 @@ class IdentificationExperiment(Node):
         if st == 'center':
             # stay where the vehicle is if it is well inside the arena
             return None if self._outside(self.state[0], self.state[1], 1.2) <= 0.0 else self.center.tolist()
+        if st == 'mid':
+            # circles: always from the centre of the arena (they need room on every side)
+            return None if math.hypot(*(np.array(self.state[:2]) - self.center)) < 0.4 else self.center.tolist()
         if st == 'here':
             return None if self._outside(self.state[0], self.state[1], 1.0) <= 0.0 else self.center.tolist()
         # diagonal run: start at the projection of the vehicle on the diagonal if it leaves `room` ahead

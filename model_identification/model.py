@@ -1,4 +1,5 @@
-"""3-DOF model of PlaDyPos with the thrust model f = k+- mu|mu| (FRD body frame, thrusters RF, LF, RB, LB)."""
+"""3-DOF model of PlaDyPos (FRD body frame, thrusters RF, LF, RB, LB). Thrust of a thruster f = k+ mu|mu| (mu >= 0),
+k- mu|mu| (mu < 0); stages 1 and 2 use the fixed gains below, stage 3 identifies k+, k- together with theta."""
 import numpy as np
 
 A = np.deg2rad([-45, 45, -135, 135])
@@ -8,12 +9,17 @@ KP, KN = 8.4925, 4.2175                       # thrust gains k+, k- [N] (fixed, 
 NAMES = ['m11', 'm22', 'm33', 'Xu', 'Xuu', 'Yv', 'Yvv', 'Nr', 'Nrr']   # theta_1..theta_9
 
 
-def thrust(mu, kp=KP, kn=KN):
-    return np.where(mu >= 0, kp, kn) * mu * np.abs(mu)
+PAPER = dict(k_pos=KP, k_neg=KN)
 
 
-def tau_of(mu, kp=KP, kn=KN):
-    return thrust(mu, kp, kn) @ B.T
+def thrust(mu, c=None):
+    c = PAPER if c is None else c
+    a = np.abs(mu)        # exponents only in the estimation model (best approximation); the physical model is k mu|mu|
+    return np.where(mu >= 0, c['k_pos'] * a ** c.get('p_pos', 2.0), -c['k_neg'] * a ** c.get('p_neg', 2.0))
+
+
+def tau_of(mu, c=None):
+    return thrust(mu, c) @ B.T
 
 
 def f(nu, tau, th):

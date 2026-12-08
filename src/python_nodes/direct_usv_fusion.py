@@ -11,15 +11,18 @@ Architecture:
    - Propagates pose and body velocities using the identified 9-parameter 3-DOF Fossen model
      (M * nu_dot + C(nu)*nu + D(nu)*nu = tau) driven by the real thruster commands (/usv5/pwm_out)
      mapped through the thrust model f = k+- mu|mu| and the FRD allocation matrix B.
-   - Smoothly bridges ~200-300 ms overhead camera hiccups without freezing or velocity spikes.
-   - Halts velocity propagation if visual odometry is lost for > visual_timeout_sec (no unbounded drift).
+   - Camera lost: keeps predicting with the model, the commands and the gyro (dead reckoning) and keeps publishing
+     for up to visual_timeout_sec (offline replay of T1/T2: 2-5 cm after 2 s, 5-9 cm after 3 s); after that it stops
+     publishing (the controller stops the thrusters) and re-initializes at the next tag detection.
 2. Measurement Updates:
-   - /usv5/imu/data (100 Hz): updates yaw rate r (and roll/pitch for 3D visualization).
+   - /usv5/imu/data (100 Hz): updates yaw rate r. Samples that are not physical (accelerometer far from gravity on
+     +-z, large roll/pitch rates; T3 Dec 2026: corrupted IMU stream for a whole run) are ignored.
    - /usv5/visual_odom (25 Hz, AprilTag): updates [x, y, psi] in NED/FRD with Joseph-form EKF update
      and innovation outlier gating.
 3. Outputs:
-   - /usv5/odometry/filtered (30 Hz + immediate on visual frame)
-   - TF: odom -> usv5_odom
+   - /usv5/odometry/filtered at a fixed rate (publish_rate, 50 Hz), planar: the orientation is the yaw only (the
+     roll/pitch of the IMU filter wandered by 10-15 deg and made the vehicle shake in RViz)
+   - TF: odom -> usv5_odom (same pose)
 """
 
 import json
@@ -38,16 +41,18 @@ from geometry_msgs.msg import PoseStamped, TransformStamped
 from tf2_ros import TransformBroadcaster
 
 
-# Identified 3-DOF Fossen model (pladypos/config/model_params.json, model_identification/)
+# 3-DOF Fossen model of the state estimation: config/estimation_model.json (best approximation, Dec 2026), the same values
+# are the defaults. Only the estimation uses it; the controllers keep model_params.json and thrusters_config.json.
 DEFAULT_MODEL = {
-    'm11': 22.0686, 'm22': 21.8039, 'm33': 0.713,
-    'Xu': 1.5484, 'Xuu': 33.6047,
-    'Yv': 2.4308, 'Yvv': 32.3963,
-    'Nr': 0.1545, 'Nrr': 1.3448,
+    'm11': 25.7037, 'm22': 25.0214, 'm33': 1.1027,
+    'Xu': 4.1812, 'Xuu': 34.3353,
+    'Yv': 4.9463, 'Yvv': 30.5462,
+    'Nr': 0.8362, 'Nrr': 0.8444,
 }
 
-# Thrust of each thruster f = k_pos mu|mu| (mu >= 0), k_neg mu|mu| (mu < 0) (pladypos/config/thrusters_config.json)
-DEFAULT_THRUST = {'k_pos': 8.4925, 'k_neg': 4.2175}
+# Thrust of each thruster f = k_pos mu^p_pos (mu >= 0), -k_neg |mu|^p_neg (mu < 0): best approximation for the
+# estimation (the physical model of the controllers and the paper is k mu|mu|, p = 2)
+DEFAULT_THRUST = {'k_pos': 3.9808, 'p_pos': 1.1872, 'k_neg': 2.9954, 'p_neg': 1.288}
 
 # FRD thruster geometry: RF, LF, RB, LB (Arduino channels 1..4)
 DEFAULT_THR_FRD = [
@@ -97,16 +102,21 @@ def _load_vehicle_model():
         for x, y, a in DEFAULT_THR_FRD
     ], dtype=float).T
 
-    candidates = [Path('/config'), Path(__file__).resolve().parent.parent.parent / 'config']
+    # the model of the estimation: estimation_model.json (parameters and thrust curve); without it, the defaults
+    # above (model_params.json is the model of the controllers and is not read here)
+    here = Path(__file__).resolve().parent
+    candidates = [Path('/config'), here, here.parent.parent / 'config', here.parent.parent / 'share' / 'pladypos' / 'config']
     for d in candidates:
-        mp = d / 'model_params.json'
+        mp = d / 'estimation_model.json'
         if mp.exists():
             try:
                 data = json.load(open(mp, 'r', encoding='utf-8'))
-                params = data.get('parameters', data)
                 for k in model:
-                    if k in params:
-                        model[k] = float(params[k])
+                    model[k] = float(data['parameters'].get(k, model[k]))
+                tm = data.get('thrust_model', {})
+                for k in ('k_pos', 'k_neg', 'p_pos', 'p_neg'):
+                    if k in tm:
+                        thrust[k] = float(tm[k])
                 break
             except Exception:
                 pass
@@ -115,10 +125,6 @@ def _load_vehicle_model():
         if tp.exists():
             try:
                 tdata = json.load(open(tp, 'r', encoding='utf-8'))
-                if 'thruster_curve' in tdata:
-                    for k in thrust:
-                        if k in tdata['thruster_curve']:
-                            thrust[k] = float(tdata['thruster_curve'][k])
                 if 'thrusters' in tdata:
                     thrs = sorted(tdata['thrusters'], key=lambda item: item['index'])
                     B = np.column_stack([
@@ -134,8 +140,11 @@ def _load_vehicle_model():
 
 
 def _thrust(mu: float, k: dict) -> float:
+    # f = k mu|mu| (p = 2); the estimation model may use other exponents (best approximation, not the physical model)
     mu = min(1.0, max(-1.0, mu))
-    return (k['k_pos'] if mu >= 0.0 else k['k_neg']) * mu * abs(mu)
+    if mu >= 0.0:
+        return k['k_pos'] * mu ** k.get('p_pos', 2.0)
+    return -k['k_neg'] * (-mu) ** k.get('p_neg', 2.0)
 
 
 class FossenEKF:
@@ -293,12 +302,20 @@ class DirectUsvFusion(Node):
         self.declare_parameter('visual_odom_topic', '/usv5/visual_odom')
         self.declare_parameter('imu_topic', '/usv5/imu/data')
         self.declare_parameter('pwm_topic', '/usv5/pwm_out')
+        # commands that the Arduino actually writes to the ESCs (30 Hz; also in radio mode). Preferred over pwm_out:
+        # in T1/T3 (Dec 2026) pwm_out carried commands for 2.5-3 s that never reached the motors, and the model
+        # "accelerated" a vehicle at rest (estimated 0.15 m/s, camera 0.02 m/s). pwm_out is used when no feedback arrives.
+        self.declare_parameter('feedback_topic', '/usv5/motor_feedback')
         self.declare_parameter('odom_topic', '/usv5/odometry/filtered')
         self.declare_parameter('frame_id', 'odom')
         self.declare_parameter('child_frame_id', 'usv5_odom')
         self.declare_parameter('imu_timeout_sec', 0.5)
         self.declare_parameter('pwm_timeout_sec', 0.5)
-        self.declare_parameter('visual_timeout_sec', 1.5)
+        self.declare_parameter('visual_timeout_sec', 3.0)   # dead reckoning without camera, then stop publishing
+        self.declare_parameter('publish_rate', 50.0)
+        # IMU sanity check: |a| within imu_acc_tol of gravity, |a_z| > 7 m/s^2, |p|, |q| < imu_rate_max
+        self.declare_parameter('imu_acc_tol', 2.0)
+        self.declare_parameter('imu_rate_max', 1.5)
         # Filter tuning from the identification and validation bags (Dec 2026, docs in
         # experimental_tools/docs/state_estimation_and_control.md): measured camera white noise 2 mm / 0.005-0.008 rad
         # (r_cam_* larger: tilt and tag errors are correlated), gyro noise 0.002-0.007 rad/s, gyro bias random walk
@@ -309,6 +326,11 @@ class DirectUsvFusion(Node):
         self.declare_parameter('q_r', 0.04)
         self.declare_parameter('q_bias', 0.00003)
         self.declare_parameter('r_cam_pos', 0.010)
+        # The camera corrections are spread over this time constant in the published state (the filter itself is
+        # corrected at once): after a camera gap the correction is a jump of 4-8 mm (T1: 22 gaps > 0.15 s in 84 s), the
+        # 'vibration' seen in RViz; away from gaps the output already moves less than the camera (1.1-1.4 vs 1.8-2.2 mm
+        # above 1.5 Hz). The predicted motion passes without delay. 0: publish the filter state as it is.
+        self.declare_parameter('correction_blend', 0.3)
         self.declare_parameter('r_cam_psi', 0.010)
         self.declare_parameter('r_gyro', 0.007)
         # Camera delay: the tag pose is ~0.09 s old when it arrives (image stamp, same clock as this node). The
@@ -333,6 +355,9 @@ class DirectUsvFusion(Node):
         self.imu_timeout_sec = float(self.get_parameter('imu_timeout_sec').value)
         self.pwm_timeout_sec = float(self.get_parameter('pwm_timeout_sec').value)
         self.visual_timeout_sec = float(self.get_parameter('visual_timeout_sec').value)
+        self.imu_acc_tol = float(self.get_parameter('imu_acc_tol').value)
+        self.imu_rate_max = float(self.get_parameter('imu_rate_max').value)
+        self.imu_bad = 0                                 # consecutive rejected IMU samples
 
         model, thrust, B = _load_vehicle_model()
         self.ekf = FossenEKF(model, B, thrust)
@@ -356,6 +381,8 @@ class DirectUsvFusion(Node):
         self.create_subscription(Odometry, self.visual_odom_topic, self.visual_cb, 10)
         self.create_subscription(Imu, self.imu_topic, self.imu_cb, 20)
         self.create_subscription(Float32MultiArray, self.pwm_topic, self.pwm_cb, 10)
+        self.create_subscription(Float32MultiArray, self.get_parameter('feedback_topic').value, self.feedback_cb, 10)
+        self.last_fb_time = None
 
         self.has_visual = False
         self.last_vis_time = None
@@ -369,13 +396,20 @@ class DirectUsvFusion(Node):
         self.last_tau = np.zeros(3, dtype=float)
         self.last_pwm_time = None
 
-        self.create_timer(1.0 / 30.0, self.timer_tick)
+        self.pub_period = 1.0 / float(self.get_parameter('publish_rate').value)
+        self.blend_tau = float(self.get_parameter('correction_blend').value)
+        self.blend = np.zeros(6)          # published state = filter state + blend (x, y, psi, u, v, r)
+        self.blend_t = None
+        self.create_timer(self.pub_period, self.timer_tick)
         self.get_logger().info(
             "Fossen Model-Based 7-State EKF Fusion ready on server (NED/FRD, camera + IMU + /usv5/pwm_out); "
             f"q_pos {gp('q_pos'):g} q_psi {gp('q_psi'):g} q_vel {gp('q_vel'):g} q_bias {gp('q_bias'):g} "
             f"r_cam_pos {gp('r_cam_pos'):g} r_cam_psi {gp('r_cam_psi'):g} r_gyro {gp('r_gyro'):g} q_r {gp('q_r'):g} "
             f"bias_gate {gp('bias_gate'):g} camera delay compensation {self.delay_comp} (default {self.delay_default:g} s)"
         )
+        self.get_logger().info(
+            f"estimation model: m11 {model['m11']:g} m22 {model['m22']:g} m33 {model['m33']:g}, thrust "
+            f"{thrust['k_pos']:g} mu^{thrust.get('p_pos', 2.0):g} / -{thrust['k_neg']:g} |mu|^{thrust.get('p_neg', 2.0):g} N")
 
     def _now_sec(self) -> float:
         return self.get_clock().now().nanoseconds * 1e-9
@@ -385,14 +419,17 @@ class DirectUsvFusion(Node):
             return self.last_tau
         return np.zeros(3, dtype=float)
 
+    def _camera_lost(self, now_sec: float) -> bool:
+        return self.last_vis_time is not None and (now_sec - self.last_vis_time) > self.visual_timeout_sec
+
     def _predict_to(self, now_sec: float):
         if not self.has_visual:
             return
         if self.last_predict_time is None:
             self.last_predict_time = now_sec
             return
-        # Avoid unbounded dead-reckoning if camera has been lost for too long
-        if self.last_vis_time is not None and (now_sec - self.last_vis_time) > self.visual_timeout_sec:
+        # dead reckoning (model + commands + gyro) only up to visual_timeout_sec without camera
+        if self._camera_lost(now_sec):
             self.last_predict_time = now_sec
             return
         dt = now_sec - self.last_predict_time
@@ -401,19 +438,40 @@ class DirectUsvFusion(Node):
             self.last_predict_time = now_sec
             self.hist.append((now_sec, self.ekf.x[0], self.ekf.x[1], self.ekf.x[2]))
 
+    def feedback_cb(self, msg: Float32MultiArray):
+        if len(msg.data) >= 4:
+            if self.last_fb_time is None:
+                self.get_logger().info('motor feedback received: the model uses the commands applied by the Arduino')
+            self.last_tau = self.ekf.tau_from_mu(msg.data[:4])
+            self.last_fb_time = self.last_pwm_time = self._now_sec()
+
     def pwm_cb(self, msg: Float32MultiArray):
+        if self.last_fb_time is not None and self._now_sec() - self.last_fb_time < 0.3:
+            return                                       # the feedback of the Arduino is newer and real
         if len(msg.data) >= 4:
             self.last_tau = self.ekf.tau_from_mu(msg.data[:4])
             self.last_pwm_time = self._now_sec()
 
+    def _imu_valid(self, msg: Imu) -> bool:
+        a, w = msg.linear_acceleration, msg.angular_velocity
+        vals = (a.x, a.y, a.z, w.x, w.y, w.z)
+        if not all(math.isfinite(v) for v in vals):
+            return False
+        g = math.sqrt(a.x * a.x + a.y * a.y + a.z * a.z)
+        return (abs(g - 9.81) < self.imu_acc_tol and abs(a.z) > 7.0 and abs(w.x) < self.imu_rate_max
+                and abs(w.y) < self.imu_rate_max and abs(w.z) < 3.0)
+
     def imu_cb(self, msg: Imu):
-        ori = msg.orientation
-        if ori.w == 0.0 and ori.x == 0.0 and ori.y == 0.0 and ori.z == 0.0:
-            return
         now_sec = self._now_sec()
-        r_ang, p_ang, _ = quat_to_euler(ori.w, ori.x, ori.y, ori.z)
-        self.imu_roll = r_ang
-        self.imu_pitch = p_ang
+        if not self._imu_valid(msg):
+            self.imu_bad += 1
+            if self.imu_bad >= 50:
+                self.get_logger().error('IMU data not physical (accelerometer / rates): gyro ignored, camera + model '
+                                        'only. Check the IMU (restart its driver).', throttle_duration_sec=5.0)
+            return
+        if self.imu_bad >= 50:
+            self.get_logger().info('IMU data valid again')
+        self.imu_bad = 0
         self.last_imu_time = now_sec
 
         if self.has_visual:
@@ -456,10 +514,13 @@ class DirectUsvFusion(Node):
 
         if not self.has_visual:
             self.ekf.reset_pose(raw_x, raw_y, cam_yaw)
+            self.blend[:] = 0.0
             self.has_visual = True
             self.last_predict_time = now_sec
         else:
-            reinit_ok = (self.last_vis_time is not None) and ((now_sec - self.last_vis_time) > self.visual_timeout_sec)
+            reinit_ok = self._camera_lost(now_sec)
+            if reinit_ok:
+                self.get_logger().info(f'camera back after {now_sec - self.last_vis_time:.1f} s: re-initialized')
             self._predict_to(now_sec)
             zx, zy, zpsi = raw_x, raw_y, cam_yaw
             if self.delay_comp and self.hist:
@@ -473,35 +534,45 @@ class DirectUsvFusion(Node):
                 zx = self.ekf.x[0] + (raw_x - past[1])
                 zy = self.ekf.x[1] + (raw_y - past[2])
                 zpsi = self.ekf.x[2] + normalize_angle(cam_yaw - past[3])
+            before = self.ekf.x[:6].copy()
             self.ekf.update_camera(zx, zy, zpsi, reinit_ok=reinit_ok)
+            if reinit_ok or self.blend_tau <= 0.0:
+                self.blend[:] = 0.0
+            else:                          # keep the published state continuous, then let it converge
+                d = self.ekf.x[:6] - before
+                d[2] = normalize_angle(d[2])
+                self.blend -= d
             if reinit_ok:
                 self.hist.clear()
             self.hist.append((now_sec, self.ekf.x[0], self.ekf.x[1], self.ekf.x[2]))
 
         self.last_vis_time = now_sec
-        self._publish_fused_state(now_sec)
 
     def timer_tick(self):
+        """Publication at a fixed rate only (publishing also on every camera frame gave intervals of 14-47 ms)."""
         if not self.has_visual:
             return
         now_sec = self._now_sec()
-        # Camera lost: the estimate is frozen, so stop publishing; the controller then stops the thrusters after its
-        # odom_timeout instead of pushing on a stale pose (T1, Dec 2026: 1.5 s without tag, 11 cm jump on re-acquire).
-        if self.last_vis_time is not None and (now_sec - self.last_vis_time) > self.visual_timeout_sec:
+        # Camera lost for longer than visual_timeout_sec: stop publishing; the controller stops the thrusters after its
+        # odom_timeout instead of pushing on an estimate that drifts.
+        if self._camera_lost(now_sec):
+            self.get_logger().warn('camera lost: odometry not published', throttle_duration_sec=2.0)
             return
-        if (now_sec - self.last_pub_time) >= 0.032:
-            self._predict_to(now_sec)
-            self._publish_fused_state(now_sec)
+        self._predict_to(now_sec)
+        self._publish_fused_state(now_sec)
 
     def _publish_fused_state(self, now_sec: float):
         self.last_pub_time = now_sec
         stamp = self.get_clock().now().to_msg()
 
-        imu_active = (self.last_imu_time is not None) and ((now_sec - self.last_imu_time) <= self.imu_timeout_sec)
-        roll = self.imu_roll if imu_active else 0.0
-        pitch = self.imu_pitch if imu_active else 0.0
-        x, y, yaw, u, v, r = [float(val) for val in self.ekf.x[:6]]
-        qw, qx, qy, qz = euler_to_quat(roll, pitch, yaw)
+        if self.blend_tau > 0.0 and self.blend_t is not None:
+            self.blend *= math.exp(-max(0.0, now_sec - self.blend_t) / self.blend_tau)
+        self.blend_t = now_sec
+        s = self.ekf.x[:6] + self.blend
+        x, y, u, v, r = [float(val) for val in (s[0], s[1], s[3], s[4], s[5])]
+        yaw = normalize_angle(float(s[2]))
+        qw, qx, qy, qz = euler_to_quat(0.0, 0.0, yaw)      # planar vehicle: yaw only
+        P = self.ekf.P
 
         odom_msg = Odometry()
         odom_msg.header.stamp = stamp
@@ -517,6 +588,16 @@ class DirectUsvFusion(Node):
         odom_msg.twist.twist.linear.x = u
         odom_msg.twist.twist.linear.y = v
         odom_msg.twist.twist.angular.z = r
+        cov = [0.0] * 36                                     # x, y, z, roll, pitch, yaw
+        cov[0], cov[1], cov[5], cov[6], cov[7], cov[11] = P[0, 0], P[0, 1], P[0, 2], P[1, 0], P[1, 1], P[1, 2]
+        cov[30], cov[31], cov[35] = P[2, 0], P[2, 1], P[2, 2]
+        cov[14] = cov[21] = cov[28] = 1e-6
+        odom_msg.pose.covariance = cov
+        tw = [0.0] * 36
+        tw[0], tw[1], tw[5], tw[6], tw[7], tw[11] = P[3, 3], P[3, 4], P[3, 5], P[4, 3], P[4, 4], P[4, 5]
+        tw[30], tw[31], tw[35] = P[5, 3], P[5, 4], P[5, 5]
+        tw[14] = tw[21] = tw[28] = 1e-6
+        odom_msg.twist.covariance = tw
         self.odom_pub.publish(odom_msg)
 
         tf_msg = TransformStamped()

@@ -1,10 +1,11 @@
 """Model identification and validation experiments of PlaDyPos (open loop, in the pool).
 
-  ros2 launch pladypos identification.launch.py program:=identification     # ~5 min
-  ros2 launch pladypos identification.launch.py program:=validation         # ~2 min
+  ros2 launch pladypos identification.launch.py program:=identification     # ~10 min
+  ros2 launch pladypos identification.launch.py program:=validation         # ~4 min
   ros2 launch pladypos identification.launch.py program:=identification blocks:=surge,yaw   # only some blocks
 
-Blocks of 'identification': surge, sway, yaw, multisine. Blocks of 'validation': surge, random, chirp.
+Blocks of 'identification': surge, sway, yaw, multisine, surge_high, sway_high, yaw_high, diagonal, turn.
+Blocks of 'validation': surge, random, chirp, diagonal, turn.
 Output: <out_dir>/ with the bag (raw camera pose /usv5/camera_pose, IMU, commands, filtered odometry, segments), the
 CSV log and the list of segments. Copy the folder to pladypos/model_identification/bags_v2/.
 Requires the camera and the current direct_usv_fusion.py running on rawfie (it publishes /usv5/camera_pose) and the
@@ -22,7 +23,7 @@ from launch.events import Shutdown
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
-TOPICS = ['/usv5/camera_pose', '/usv5/imu/data', '/usv5/pwm_out', '/usv5/odometry/filtered',
+TOPICS = ['/usv5/camera_pose', '/usv5/imu/data', '/usv5/pwm_out', '/usv5/motor_feedback', '/usv5/odometry/filtered',
           '/usv5/autonomous_active', '/usv5/ident/segment', '/tf', '/tf_static']
 
 
