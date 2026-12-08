@@ -57,7 +57,7 @@ PHI_ALLOC = np.array([
     [ D_ARM, -D_ARM, -D_ARM,  D_ARM]
 ], dtype=float)
 
-K_POS, K_NEG = 7.5356, 4.7579      # thrust f = K_POS mu|mu| (mu >= 0), K_NEG mu|mu| (mu < 0) [N]
+K_POS, K_NEG = 11.9603, 7.7212      # thrust f = K_POS mu|mu| (mu >= 0), K_NEG mu|mu| (mu < 0) [N]
 
 
 def cmd_to_thrust(cmd: np.ndarray) -> np.ndarray:

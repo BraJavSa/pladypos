@@ -96,3 +96,59 @@ model: the Dec 8 runs with the camera x, y multiplied by 0.395/0.25 (caches `cac
 `cache/bags_v2_*.npz`; run `identify.py --bags bags_v2s` with those caches present). It gives the expected scaling
 (k+ 11.70 N, k- 7.43 N, quadratic damping /1.58, yaw parameters x1.58) and is the current `config/estimation_model.json`
 (PRELIMINARY) and `model.json`. The results with the wrong tag size are in `tag025_v2/`.
+The preliminary results (model.json, figures, estimation_model.json) are kept in `prelim_dec8_rescaled/`.
+
+## Two-step identification with the corrected tag (2026-12-08)
+
+Procedure (for the paper, not written there yet):
+1. Tag fixed (0.395 m) in rawfie, camera height 5.1 -> 8.06 m (same x0.395/0.25 factor, only the published z),
+   pool corners re-measured with the joystick (`experimental_tools/config/experiments.yaml`).
+2. The EKF ran with the PRELIMINARY estimation model (Dec 8 runs rescaled x1.58).
+3. **Run 1** `bags/identification_20261208_193646` (identification program, 452 s, camera 25.2 Hz, no gaps > 0.25 s,
+   |u| 0.64, |v| 0.74 m/s, |r| 2.0 rad/s, full command range). The fit uses the raw camera pose, so it does not depend
+   on the EKF model; the EKF only closes the repositioning loop between segments.
+   `python3 model_identification/identify.py --id bags/identification_20261208_193646 --val-cache bags_v2s_validation --val-label validation_dec8_rescaled`
+   (no validation run yet: the rescaled Dec 8 validation is used as the hold-out check).
+4. Its estimation fit (power-law thrust, not physical) is the new `config/estimation_model.json` used by the EKF.
+5. **Run 2**: identification + validation with this EKF -> definitive physical model for the controllers.
+
+Results of run 1 (stage 3, m11 fixed at 25 kg, f = k±mu|mu|):
+
+| | m11 | m22 | m33 | Xu | Xuu | Yv | Yvv | Nr | Nrr | k+ | k- |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| run 1 | 25 | 25.55 | 1.597 | 0.892 | 37.31 | 2.333 | 33.04 | 0.782 | 2.224 | 11.84 | 7.70 |
+| preliminary (x1.58) | 25 | 25.70 | 1.416 | 2.243 | 34.37 | 3.498 | 33.58 | 0.597 | 2.349 | 11.70 | 7.43 |
+
+Open-loop RMSE u / v / r [m/s, m/s, rad/s]:
+
+| model | run 1 (fit) | Dec 8 validation rescaled |
+|---|---|---|
+| physical, run 1 | 0.053 / 0.056 / 0.082 | 0.077 / 0.064 / 0.154 |
+| physical, preliminary | 0.055 / 0.058 / 0.082 | 0.073 / 0.066 / 0.154 |
+| EKF (power law), run 1 | 0.050 / 0.051 / 0.065 | 0.069 / 0.063 / 0.117 |
+| EKF (power law), preliminary | 0.049 / 0.053 / 0.064 | — |
+
+EKF model of run 1: m22 25.236, m33 1.5204, Xu 5.695, Xuu 16.197, Yv 5.402, Yvv 20.040, Nr 1.092, Nrr 1.413,
+thrust k+ 7.529 mu^1.3015, k- 5.487 mu^1.4921. The new run confirms the rescaled model: thrust gains within 4 %,
+quadratic damping within 9 %, the preliminary models fit the new run almost as well as its own fit. The linear
+damping terms (Xu, Yv) are the least determined (they trade with the quadratic ones).
+Script change: `identify.py` takes `--id`, `--val`, `--val-cache`, `--val-label`, `--no-val`.
+
+### Run 2: definitive model (2026-12-08)
+
+`python3 model_identification/identify.py --id bags/identification_20261208_195225 --val bags/validation_20261208_200057`
+(identification 457 s, validation 162 s, camera gaps > 0.25 s 0.56 % / 0.25 %). Run 1 and its EKF model are kept in
+`run1_ekf/`; the estimation fit of run 2 is in `estimation_model_run2.json` and is NOT deployed (the EKF keeps run 1).
+
+| | m11 | m22 | m33 | Xu | Xuu | Yv | Yvv | Nr | Nrr | k+ | k- |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| run 2 (definitive) | 25 | 25.56 | 1.394 | 1.507 | 37.08 | 2.685 | 33.55 | 0.453 | 2.532 | 11.96 | 7.72 |
+| run 1 | 25 | 25.55 | 1.597 | 0.892 | 37.31 | 2.333 | 33.04 | 0.782 | 2.224 | 11.84 | 7.70 |
+| tag 0.25 m (wrong scale) | 25 | 26.27 | 0.909 | 2.091 | 55.79 | 3.621 | 53.63 | 0.385 | 1.504 | 7.54 | 4.76 |
+
+Open-loop RMSE u / v / r: identification 0.052 / 0.055 / 0.081 (segments 0.053 / 0.057 / 0.079), validation full
+record 0.065 / 0.060 / 0.126, best minute of the validation 0.028 / 0.038 / 0.119 (from 68 s). Thrust gains and
+quadratic damping repeat within 1-2 % between runs 1 and 2; the linear terms and m33 are the least determined.
+Propagated to pladypos/config/{model_params,thrusters_config}.json, smc_full_actuated/{model_params,thrusters_config}.json,
+smc_controller.py, sta_sim.py (KP, KN), full_actuated_flatness_planning/src/usv_model.hpp (PAR_A, K_POS, K_NEG),
+experimental_tools/usv.py, gcs_error_control_plotter.py, control_example.py (thrust only).

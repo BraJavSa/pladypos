@@ -1,23 +1,23 @@
 {
  "description": "model used ONLY by the state estimation (direct_usv_fusion.py): best approximation of the motion (stage 3 with free thrust exponents), not the physical model; the controllers keep model_params.json and thrusters_config.json",
- "source": "PRELIMINARY (2026-12-08): model_identification/identify.py estimation fit on the runs of Dec 8 (bags_v2) with the camera positions rescaled by 0.395/0.25 (tag size was 0.25 instead of 0.395 m in visual_tag_estimator), cache bags_v2s; scale: min(m11, m22) = 25.0 kg (mass in air). Replace with the identification run with the corrected tag.",
+ "source": "model_identification/identify.py estimation fit, identification bags/identification_20261208_193646, scale: min(m11, m22) = 25.0 kg (mass in air)",
  "parameters": {
   "m11": 25.0,
-  "m22": 25.427,
-  "m33": 1.4126,
-  "Xu": 5.1516,
-  "Xuu": 17.1164,
-  "Yv": 5.0893,
-  "Yvv": 22.0188,
-  "Nr": 0.8527,
-  "Nrr": 1.5721
+  "m22": 25.2363,
+  "m33": 1.5204,
+  "Xu": 5.6953,
+  "Xuu": 16.1971,
+  "Yv": 5.4015,
+  "Yvv": 20.0398,
+  "Nr": 1.0915,
+  "Nrr": 1.4127
  },
  "thrust_model": {
   "type": "power",
   "description": "f = k_pos mu^p_pos (mu >= 0), -k_neg |mu|^p_neg (mu < 0); p = 2 is k mu|mu|",
-  "k_pos": 7.5442,
-  "p_pos": 1.3566,
-  "k_neg": 5.3248,
-  "p_neg": 1.5157
+  "k_pos": 7.5287,
+  "p_pos": 1.3015,
+  "k_neg": 5.4871,
+  "p_neg": 1.4921
  }
 }
