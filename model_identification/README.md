@@ -153,7 +153,7 @@ Propagated to pladypos/config/{model_params,thrusters_config}.json, smc_full_act
 smc_controller.py, sta_sim.py (KP, KN), full_actuated_flatness_planning/src/usv_model.hpp (PAR_A, K_POS, K_NEG),
 experimental_tools/usv.py, gcs_error_control_plotter.py, control_example.py (thrust only).
 
-## Joystick run and joint identification (planned 2026-12-08)
+## Joystick run and joint identification (2026-12-08)
 
 T1 with the definitive model worked, but in go-to-start the real boat is faster than the model: the programmed runs
 reach only |u| 0.66, |v| 0.74 m/s, so the high-speed damping is extrapolated. Extra run driven by hand from the GCS
@@ -162,3 +162,24 @@ reach only |u| 0.66, |v| 0.74 m/s, so the high-speed damping is extrapolated. Ex
 commands sent through Zenoh need not arrive in the bag). Joint fit: `identify.py --id <identification> <joystick>
 --val <validation>`: the runs are concatenated with 2 s guards at the junctions (no 6 s window and no stage-1 filter
 crosses them) and the RMSE is reported per run (`segments` only for programmed runs).
+
+Joystick run `bags/joystick_20261208_205952` (134 s, 99 s with some |mu| > 0.9, camera gaps 3.5 %). The run-2 model
+at the top 10 % speeds of this run: u x1.18, v x0.82, r x1.24 of the measured (too fast in surge and yaw, too slow in
+sway). Joint physical fit (identification run 2 + joystick; results in `joint_joystick/`; ADOPTED as the physical model on 2026-12-08):
+m22 25.07, m33 1.795, Xu 0 (bound), Xuu 61.7, Yv 4.22, Yvv 35.7, Nr 1.09, Nrr 2.81, k+ 11.19, k- 7.85; RMSE u/v/r
+validation 0.054 / 0.059 / 0.125 (run 2: 0.065 / 0.060 / 0.126), joystick 0.095 / 0.099 / 0.232 (run 2: 0.137 /
+0.159 / 0.368), programmed identification 0.070 / 0.056 / 0.113 (run 2: 0.052 / 0.055 / 0.081); at the top speeds
+u x0.94, v x0.96, r x1.09.
+
+EKF model (estimation fit, power law) on the three runs together (identification + joystick + validation, no hold-out:
+the estimation model only has to approximate the motion), `ekf_all_runs/`, now `config/estimation_model.json`:
+m22 25.49, m33 1.677, Xu 3.848, Xuu 40.58, Yv 6.884, Yvv 25.32, Nr 1.508, Nrr 1.885, k+ 8.486 mu^1.216,
+k- 6.104 mu^1.482; RMSE identification 0.065 / 0.053 / 0.081, joystick 0.082 / 0.100 / 0.176, validation 0.048 /
+0.046 / 0.085. The previously deployed one (run 1) is `run1_ekf/estimation_model_deployed_before_joint.json`.
+`python3 model_identification/identify.py --id bags/identification_20261208_195225 bags/joystick_20261208_205952 bags/validation_20261208_200057 --no-val`
+
+**Adopted:** the joint physical model is now `model.json` (with `validation_full.png`, `validation_best60.csv`) and is
+propagated to the same files as run 2 (the run-2 outputs are in `run2_only/`). The STA gains of experiments.yaml are
+unchanged (their conversion depends only on the tag scale); replay with the joint model: T1-T3 0.8-1.5 cm with 132 ms
+delay and 1.1 N, 1.6-2.6 cm with 20 % less damping, |mu| <= 0.64; sc plans 52.9-55 s, peak 0.53 m/s, 16.7 cm hull
+clearance.
