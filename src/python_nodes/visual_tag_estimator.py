@@ -35,7 +35,7 @@ DEFAULT_CALIB_URL          = "http://10.250.253.1:8083/calibration?camera=0354"
 DEFAULT_CALIB_FILE         = "/config/calibration_536890354.yaml"
 DEFAULT_IMAGE_TOPIC        = "/camera_0354/camera_0354/image_raw"
 DEFAULT_TAG_ID             = 285
-DEFAULT_TAG_SIZE           = 0.25
+DEFAULT_TAG_SIZE           = 0.395   # side of the tag on PlaDyPos [m] (was 0.25 until 2026-12-08)
 DEFAULT_ODOM_TOPIC         = "/usv5/visual_odom"
 DEFAULT_TAG_DETECTED_TOPIC = "/usv5/tag_detected"
 DEFAULT_CAMERA_FRAME       = "camera"

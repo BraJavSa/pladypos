@@ -105,7 +105,7 @@ def generate_launch_description():
             '-p', f'calib_file:={calib}',
             '-p', 'use_filter:=false',
             '-p', 'tag_id:=285',
-            '-p', 'tag_size:=0.25',
+            '-p', 'tag_size:=0.395',          # side of the black square of the printed tag [m] (0.25 until 2026-12-08: positions x0.633)
             '-p', 'odom_topic:=/usv5/visual_odom',
             '-p', 'tag_detected_topic:=/usv5/tag_detected',
             '-p', 'publish_tf:=false',

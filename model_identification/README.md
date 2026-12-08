@@ -87,3 +87,12 @@ Stage 3 on them plus T1-T3 (Dec 8): k+ 9.76 N, k- 5.19 N (k+/k- 1.88), m11 25.00
 Validation adds random commands |mu| <= 0.9, a diagonal run with a yaw sine and a drifting circle (surge + sway + yaw).
 The commands of the fit are those the Arduino applies (`/usv5/motor_feedback`) when the bag has them; both programs
 wait for `serial_bridge_node` before the first command.
+
+## Tag size correction (2026-12-08)
+
+The AprilTag side is 0.395 m, not 0.25 m: every camera position (and velocity) recorded before was x0.633. Because the
+pose comes from solvePnP, positions scale exactly with the tag size and the heading does not change. Preliminary
+model: the Dec 8 runs with the camera x, y multiplied by 0.395/0.25 (caches `cache/bags_v2s_*.npz`, made from
+`cache/bags_v2_*.npz`; run `identify.py --bags bags_v2s` with those caches present). It gives the expected scaling
+(k+ 11.70 N, k- 7.43 N, quadratic damping /1.58, yaw parameters x1.58) and is the current `config/estimation_model.json`
+(PRELIMINARY) and `model.json`. The results with the wrong tag size are in `tag025_v2/`.
