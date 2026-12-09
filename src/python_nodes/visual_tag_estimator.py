@@ -322,6 +322,29 @@ def estimate_pose(corners_px: np.ndarray, tag_size: float, K: np.ndarray, dist: 
         return None
 
 
+def estimate_pose_plane(corners_px: np.ndarray, plane_depth: float, K: np.ndarray, dist: np.ndarray):
+    """
+    Pose of a tag lying on a plane at known depth plane_depth along the camera optical axis: each corner is
+    undistorted and its ray is intersected with that plane. Position and heading come only from the pixel
+    coordinates, so the noisy depth estimate of PnP (it scales x and y) is not used. Returns the same tuple and
+    the same convention as estimate_pose (tag facing the camera, R = Rz(theta) diag(1, -1, -1)).
+    """
+    try:
+        n = cv2.undistortPoints(corners_px.reshape(-1, 1, 2).astype(np.float64), K, dist).reshape(-1, 2)
+    except Exception:
+        return None
+    P = plane_depth * n                                   # corners on the tag plane, camera x, y [m]
+    c = P.mean(axis=0)                                    # centre of the square
+    # object corners in the order of estimate_pose, mirrored in y (tag seen from above: R = Rz diag(1, -1, -1))
+    o = np.array([[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]])
+    d = P - c
+    th = math.atan2(float(np.sum(o[:, 0] * d[:, 1] - o[:, 1] * d[:, 0])), float(np.sum(o[:, 0] * d[:, 0] + o[:, 1] * d[:, 1])))
+    ch, sh = math.cos(th), math.sin(th)
+    R = np.array([[ch, sh, 0.0], [sh, -ch, 0.0], [0.0, 0.0, -1.0]])
+    qw, qx, qy, qz = rotation_matrix_to_quaternion(R)
+    return float(c[0]), float(c[1]), float(plane_depth), qw, qx, qy, qz
+
+
 def make_pose_covariance(distance: float):
     var_pos = max(0.001, 0.01 * (distance ** 2))
     var_rot = max(0.005, 0.03 * (distance ** 2))
@@ -413,6 +436,10 @@ class VisualTagEstimatorNode(Node):
         self.declare_parameter("ab_alpha", 0.75)
         self.declare_parameter("ab_beta", 0.35)
         self.declare_parameter("glare_mode", "fallback")  # "fallback" | "always" | "off"
+        # "plane": position from the corners projected on the tag plane at the known depth, heading from PnP
+        # (default since 2026-12-09); "pnp": position and heading from IPPE PnP
+        self.declare_parameter("pose_method", "plane")
+        self.declare_parameter("plane_depth", 8.06)        # camera height over the tag plane [m]
 
         self.use_ros_topic = bool(self.get_parameter("use_ros_topic").value)
         self.image_topic = self.get_parameter("image_topic").value
@@ -432,6 +459,8 @@ class VisualTagEstimatorNode(Node):
         self.ab_alpha = float(self.get_parameter("ab_alpha").value)
         self.ab_beta = float(self.get_parameter("ab_beta").value)
         self.glare_mode = str(self.get_parameter("glare_mode").value).lower()
+        self.pose_method = str(self.get_parameter("pose_method").value).lower()
+        self.plane_depth = float(self.get_parameter("plane_depth").value)
 
         self._pub_odom = self.create_publisher(Odometry, self.odom_topic, 10)
         self._pub_tag_detected = self.create_publisher(Bool, self.tag_detected_topic, 10)
@@ -478,7 +507,8 @@ class VisualTagEstimatorNode(Node):
             f"  Mode: {'Direct ROS 2 Image Topic (' + self.image_topic + ')' if self.use_ros_topic else 'HTTP MJPEG (' + self.stream_url + ')'}\n"
             f"  Tag ID: {self.tag_id} ({self.tag_size} m)\n"
             f"  Visual Odometry Published: {self.odom_topic}\n"
-            f"  Publish TF: {self.publish_tf}"
+            f"  Publish TF: {self.publish_tf}\n"
+            f"  Pose method: {self.pose_method} (plane depth {self.plane_depth} m)"
         )
 
     def _ros_image_cb(self, msg: Image):
@@ -564,11 +594,17 @@ class VisualTagEstimatorNode(Node):
             self._roi_consecutive_misses = 0
 
             res = estimate_pose(corners, self.tag_size, self._K, self._dist)
+            if self.pose_method == "plane":
+                # position from the corners on the known plane (PnP depth noise removed); heading from PnP
+                # (unbiased when the boat tilts), or from the plane if PnP fails
+                res_pl = estimate_pose_plane(corners, self.plane_depth, self._K, self._dist)
+                if res_pl is not None:
+                    res = res_pl[:3] + (res[3:] if res is not None else res_pl[3:])
             if res is None:
                 continue
 
             x, y, z, qw, qx, qy, qz = res
-            z = 8.06   # camera height over the tag plane [m] (5.1 with the wrong tag size 0.25 m: x0.395/0.25)
+            z = self.plane_depth   # camera height over the tag plane [m]
             now_sec = time.monotonic()
 
             if self.use_filter:
