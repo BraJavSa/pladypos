@@ -1,22 +1,22 @@
 {
   "vessel_name": "PlaDyPos (usv5)",
   "model_type": "3dof_fossen_whitebox_9param",
-  "source": "model_identification/model.json (stage 3, joint fit identification_20261208_195225 + joystick_20261208_205952, validated on validation_20261208_200057, tag 0.395 m)",
+  "source": "model_identification/model.json (stage 3, joint fit identification_20261209_025401 + joystick_20261209_030252, camera pose on the known plane, hold-out T1 of 2026-12-09)",
   "parameters": {
-    "m11": 25.0,
-    "m22": 25.0669,
-    "m33": 1.7945,
+    "m11": 25.6491,
+    "m22": 25.0,
+    "m33": 2.1122,
     "Xu": 0.0,
-    "Xuu": 61.7189,
-    "Yv": 4.2211,
-    "Yvv": 35.7134,
-    "Nr": 1.0902,
-    "Nrr": 2.8109
+    "Xuu": 54.2993,
+    "Yv": 3.5824,
+    "Yvv": 37.8001,
+    "Nr": 1.7621,
+    "Nrr": 2.3577
   },
   "thrust_model": {
     "type": "k_mu_abs_mu",
-    "k_pos": 11.1894,
-    "k_neg": 7.8485,
+    "k_pos": 11.0596,
+    "k_neg": 8.4389,
     "description": "thrust of each thruster f = k_pos mu|mu| (mu >= 0), k_neg mu|mu| (mu < 0), mu in [-1, 1]"
   }
 }

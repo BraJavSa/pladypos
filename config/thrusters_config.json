@@ -13,10 +13,10 @@
   "thruster_curve": {
     "type": "k_mu_abs_mu",
     "description": "f = k_pos mu|mu| for mu >= 0, k_neg mu|mu| for mu < 0, mu = normalized command in [-1, 1]",
-    "k_pos": 11.1894,
-    "k_neg": 7.8485,
-    "maxForceFwd": 11.1894,
-    "maxForceRev": -7.8485,
+    "k_pos": 11.0596,
+    "k_neg": 8.4389,
+    "maxForceFwd": 11.0596,
+    "maxForceRev": -8.4389,
     "inverse": "mu = sqrt(f / k_pos) for f >= 0, -sqrt(-f / k_neg) for f < 0"
   },
   "thrusters": [
